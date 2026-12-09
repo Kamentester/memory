@@ -970,3 +970,69 @@ test('a local decision runner can use a bounded MCP packet and return checked ad
   ok(f, f.db, ['apply', revision.plan_id], revision);
   assert.equal((await reader.call('memory_decision', args, false)).error.code, 'guidance_changed');
 });
+
+test('adaptive inquiry routes an observed gap and keeps checked contributions in the reviewed workflow', { timeout: 15000 }, async t => {
+  const f = fixture(t);
+  ok(f, f.db, ['init']);
+  const source = ok(f, f.db, ['plan'], create());
+  ok(f, f.db, ['apply', source.plan_id], source);
+  const scope = ['--scope', 'yard/main'];
+  const agent = await peer(t, f, [...scope, '--working-write']);
+  const operator = await peer(t, f, [...scope, '--operator']);
+  const id = 'visitor-inquiry';
+  const workflow = (action, args = {}, pass = true) => agent.call('work_workflow', { action, id, ...args }, pass);
+  const task = (action, args = {}, pass = true) => agent.call('work_task', { action, id, ...args }, pass);
+  async function bind(plan) {
+    const review = await agent.call('memory_prepare', { operation: 'workflow', payload: plan });
+    return operator.call('memory_commit', { review, approved_id: review.approval_id });
+  }
+  await task('add', { title: 'Visitor inquiry', goal: 'Explain the conflicting entrance instructions.' });
+  assert.equal((await workflow('reason')).state, 'no_reasoning_step');
+  const frame = await workflow('reason', { gap: 'unclear-question', question: 'Which visitor group are we discussing?' });
+  const assess = await workflow('reason', { gap: 'evidence-conflict', question: 'Which entrance does the handover specify?' });
+  const infer = await workflow('reason', { gap: 'judgement-needed', question: 'Which entrance should we recommend?' });
+  assert.deepEqual([frame, assess, infer].map(item => item.candidate.method), ['frame', 'assess', 'infer']);
+  assert.equal(assess.state, 'suggestion');
+  assert.equal((await task('read')).revision, 1);
+  const steps = [
+    { id: 'frame', acceptance: 'Name the visitor group.', reasoning: frame.candidate },
+    { id: 'assess', acceptance: 'Identify the entrance in the handover.', reasoning: assess.candidate, uses: ['launch'] },
+    { id: 'infer', acceptance: 'Choose the entrance and state the limits.', reasoning: { ...infer.candidate, depends_on: ['assess'] } },
+  ];
+  const draft = { expected_revision: 1, rationale: 'Separate evidence assessment from the conclusion.',
+    working_rules: 'Inspect the visitor handover before inferring.', keep: 0, steps, sources: [{ id: 'launch', revision: 1 }] };
+  assert.equal((await workflow('propose', { ...draft, steps: [steps[0], steps[2], steps[1]] }, false)).error.code, 'invalid_input');
+  await bind(await workflow('propose', draft));
+  assert.equal((await workflow('reason')).stage, 'frame');
+  const advance = (stage, expected_revision, analysis, pass = true) => task('advance', { stage, expected_revision,
+    evidence: 'The agent checked the step acceptance condition.', ...(analysis ? { analysis } : {}) }, pass);
+  assert.equal((await advance('frame', 2, null, false)).error.code, 'contribution_required');
+  await advance('frame', 2, { record: { decision: 'Choose the entrance', scope: 'Invited visitors', success: 'Name an entrance',
+    constraints: 'Consider visitor handover only' }, contribution: 'Invited visitors are in scope.', citations: [] });
+  assert.deepEqual((await workflow('reason')).sources, [{ id: 'launch', revision: 1 }]);
+  const assessment = { record: { claims: 'Use the riverside entrance', basis: 'Visitor handover', limitations: 'No live check',
+    information_gaps: 'Current access' }, contribution: 'The handover names riverside.', citations: [{ id: 'launch', revision: 1 }] };
+  assert.equal((await advance('assess', 3, { ...assessment, record: {} }, false)).error.code, 'invalid_input');
+  assert.equal((await advance('assess', 3, { ...assessment, citations: [{ id: 'launch', revision: 2 }] }, false)).error.code, 'invalid_input');
+  await advance('assess', 3, assessment);
+  const next = await workflow('reason');
+  assert.equal(next.method, 'infer');
+  assert.equal(next.inputs[0].analysis.contribution, assessment.contribution);
+  await advance('infer', 4, { record: { judgement: 'Use riverside', alternatives: 'Ask the host', estimate: {
+    proposition: 'Riverside is the expected entrance', kent: 'probable', basis: 'The handover names it',
+    confidence_basis: 'One uncorroborated source', revision_condition: 'The handover changes' } },
+    contribution: 'Recommend riverside pending live confirmation.', citations: [] });
+  const portable = await agent.call('memory_portable', { action: 'export', id });
+  assert.equal(portable.document.steps[2].reasoning.method, 'infer');
+  assert.doesNotMatch(JSON.stringify(portable), /pending live confirmation/);
+  const revised = ok(f, f.db, ['plan'], { ...create(), expected_revision: 1, body: 'Use the north entrance.' });
+  ok(f, f.db, ['apply', revised.plan_id], revised);
+  assert.equal((await workflow('reason', { gap: 'unexpected-result', question: 'Has access changed?' })).state, 'review_plan');
+  assert.equal((await task('done', { expected_revision: 5, evidence: 'Old handover', cleanup: 'None' }, false)).error.code, 'guidance_changed');
+  const replacement = { ...draft, expected_revision: 5, sources: [{ id: 'launch', revision: 2 }] };
+  assert.equal((await workflow('propose', { ...replacement, keep: 2 }, false)).error.code, 'changed_prefix');
+  await bind(await workflow('propose', { ...replacement, keep: 1 }));
+  const recovered = await task('read');
+  assert.deepEqual(recovered.accepted.map(item => item.stage), ['frame']);
+  assert.deepEqual((await workflow('reason')).sources, [{ id: 'launch', revision: 2 }]);
+});

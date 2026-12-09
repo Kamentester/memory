@@ -5,6 +5,7 @@ import { adoptions, boundedContext, methodSignals, playbookSchema } from './play
 import { sessionProfiles, coachSchema } from './session-profile.mjs';
 import { componentRegistry, componentsSchema } from './blocks.mjs';
 import { artifactProof, checkLinked, consumeReuse, parseLinks, proofSchema, reconcileEvidence, sourceStatus, taskEvidence } from './task-evidence.mjs';
+import { acceptContribution, contributionSchema, inquiryRoute } from './inquiry.mjs';
 
 const statuses = ['open', 'waiting', 'done'];
 const noteKinds = ['note', 'checkpoint', 'followup'];
@@ -14,7 +15,7 @@ const stage = object({ id: idSchema, acceptance: str(500), check: idSchema }, ['
 export const workSchemas = {
   task: object({ action: enumSchema(...taskActions), id: idSchema, expected_revision: int(1), title: str(160), goal: str(2000),
     stages: { type: 'array', maxItems: 8, items: stage }, knowledge_ids: { type: 'array', maxItems: 8, items: idSchema },
-    method_signals: { type: 'array', maxItems: 8, uniqueItems: true, items: idSchema },
+    method_signals: { type: 'array', maxItems: 8, uniqueItems: true, items: idSchema }, analysis: contributionSchema,
     status: enumSchema(...statuses), stage: idSchema, detail: str(2000), evidence: str(2000), cleanup: str(2000), ...paging }, ['action']),
   note: object({ action: enumSchema('list', 'read', 'put', 'archive'), id: idSchema, expected_revision: int(0), kind: enumSchema(...noteKinds),
     body: str(8192), task_id: idSchema, task_revision: int(1), ...paging }, ['action']),
@@ -202,9 +203,10 @@ export function work(db, scope, writable, operator, storeId) {
     },
     workflow(args) {
       fields(args, Object.keys(workflowSchema.properties));
-      const action = selected(args.action, ['context', 'propose'], 'workflow action'), key = id(args.id);
+      const action = selected(args.action, ['context', 'propose', 'reason'], 'workflow action'), key = id(args.id);
       return transaction(db, () => {
         const task = read(key);
+        if (action === 'reason') return inquiryRoute(task, workflowRoute(task) ?? workflow.context(task), args);
         if (action === 'context') {
           fields(args, ['action', 'id']);
           return { ...(workflowRoute(task) ?? workflow.context(task)), required_sources: sourceStatus(db, task.required_sources ?? []), receipt: recentReceipt(task, task.stages[task.current]) };
@@ -277,13 +279,14 @@ export function work(db, scope, writable, operator, storeId) {
           } else if (action === 'advance') {
             checkLinked(db, task);
             workflow.check(task);
-            fields(args, ['action', 'id', 'expected_revision', 'stage', 'evidence']);
+            fields(args, ['action', 'id', 'expected_revision', 'stage', 'evidence', 'analysis']);
             const current = task.stages[task.current];
             if (!current || id(args.stage) !== current.id) fail('wrong_stage', 'Advance only the current stage.');
             const receipt = recentReceipt(task, current);
             if (current.check && !receipt?.success) fail('verification_required', 'Record a successful current check before advancing.');
+            const analysis = acceptContribution(task, current, args.analysis);
             next.current++;
-            next.accepted = [...task.accepted, { stage: current.id, evidence: text(args.evidence, 'stage evidence', 2000), ...(receipt ? { receipt } : {}) }];
+            next.accepted = [...task.accepted, { stage: current.id, evidence: text(args.evidence, 'stage evidence', 2000), ...(receipt ? { receipt } : {}), ...analysis }];
           } else if (action === 'rewind') {
             fields(args, ['action', 'id', 'expected_revision', 'stage', 'evidence']);
             const index = task.stages.findIndex(item => item.id === id(args.stage));

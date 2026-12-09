@@ -34,7 +34,7 @@ const evidenceRef = ({ id, revision }) => ({ id, revision });
 export const methodSignals = value => keys(value ?? []);
 const portableSteps = task => task.stages.map(({ uses, ...step }) => step);
 const verified = task => task.status === 'done' && task.stages.some(step => step.check) &&
-  task.stages.every((step, i) => step.action && task.accepted[i]?.stage === step.id &&
+  task.stages.every((step, i) => !step.reasoning && step.action && task.accepted[i]?.stage === step.id &&
     (!step.check || (task.accepted[i]?.receipt?.success && task.accepted[i].receipt.check === step.check)));
 const invitation = 'Ask whether this method should recur. Confirm its trigger, exceptions, checks, and stopping condition before requesting adoption.';
 

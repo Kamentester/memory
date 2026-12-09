@@ -2,8 +2,8 @@
 
 **Give your agent a way to pick up where it left off.** Memory is a local MCP server for the decisions, evidence, and methods worth keeping between sessions. Start a new chat or connect a second MCP client. The agent can open the same task, see what passed, find the decision that shaped the work, and check what still needs attention.
 
-- **Resume the task, not the transcript.** Tasks and checkpoints record the current step, its acceptance criteria, and the evidence behind it.
-- **Know why a result still counts.** Pin a workflow to specific source revisions. When a source changes, review the affected steps and keep independent results that still apply.
+- **Task management built in.** Track tasks by project and branch, set acceptance criteria, record checks and blockers, and save a checkpoint. A fresh session can recover what's done, what is blocked, and what to check next.
+- **Dynamic workflows that adapt to evidence.** Build a reviewed plan for the task, assemble reusable blocks, and add a reasoning step when the work calls for it. When a source changes, reopen steps that relied on it and retain work whose evidence still applies.
 - **Teach a method once.** Review a useful playbook or assemble independently checked blocks into a workflow for the task at hand.
 - **Keep durable changes reviewable.** Agents can prepare proposals. The operator commits the reviewed change through a separate connection. The database stays on your machine.
 
@@ -45,6 +45,7 @@ Run `"$NODE" "$(pwd -P)/install.mjs" --db "$DB"` from the checkout. The optional
 
 - [Architecture](architecture.md): data ownership, revision checks, trust boundaries, and retrieval.
 - [Evidence and resumable work](TASK-EVIDENCE.md): required sources, checked results, and selective reuse.
+- [Dynamic workflows](WORKFLOWS.md): compose and review steps, choose a reasoning method for an observed gap, and revise the plan when evidence changes.
 - [Standing principles and playbooks](PLAYBOOKS.md): turn repeatable work into reviewed guidance.
 - [Local decision models](DECISION-MODELS.md): pass selected evidence to a local runner and check the returned citations.
 - [Knowledge maintenance](KNOWLEDGE-MAINTENANCE.md): revise related records together and configure a shared read view.

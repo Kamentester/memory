@@ -90,7 +90,8 @@ function exportDocument(work, key) {
   return { kind: 'workflow-review', version: 1, executable: false, notice: reviewNotice,
     steps: context.stages.map(step => ({ id: step.id, acceptance: step.acceptance,
       ...(step.action === undefined ? {} : { action: step.action }), ...(step.check === undefined ? {} : { check: step.check }),
-      ...(step.uses === undefined ? {} : { uses: [...step.uses] }) })),
+      ...(step.uses === undefined ? {} : { uses: [...step.uses] }),
+      ...(step.reasoning === undefined ? {} : { reasoning: { ...step.reasoning } }) })),
     sources: workflow.sources.map(reference),
     required_sources: (context.required_sources ?? []).map(item => ({ ...reference(item), ...(item.stage ? { stage: item.stage } : {}) })),
     ...(workflow.playbook ? { playbook: reference(workflow.playbook) } : {}),
@@ -122,6 +123,8 @@ function reviewPrompt(document) {
     lines.push(`   Acceptance: ${JSON.stringify(step.acceptance)}`);
     if (step.check !== undefined) lines.push(`   Required check: ${step.check}`);
     if (step.uses?.length) lines.push(`   Uses sources: ${step.uses.join(', ')}`);
+    if (step.reasoning) lines.push(`   Reasoning method: ${step.reasoning.method}`, `   Question: ${JSON.stringify(step.reasoning.question)}`,
+      `   Depends on: ${step.reasoning.depends_on?.join(', ') || '(none)'}`);
   }
   return lines.join('\n');
 }

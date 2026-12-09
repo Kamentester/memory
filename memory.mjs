@@ -39,7 +39,7 @@ function runtime(store, profile, operator, shared) {
     ['work_task', 'Read or change the task ledger in the connected project and branch.', workSchemas.task, store.work.task, true],
     ['work_note', 'Read or change scoped notes, checkpoints, and follow-ups.', workSchemas.note, store.work.note, true],
     ['work_recover', 'Read active tasks or recover a selected task with its checkpoint and current stage.', workSchemas.recover, store.work.recover],
-    ['work_workflow', 'Read workflow context or prepare a workflow proposal from the current task and user working rules.', workflowSchema, store.work.workflow],
+    ['work_workflow', 'Read workflow context, choose a reasoning method for an observed gap, or propose a reviewed workflow.', workflowSchema, store.work.workflow],
     ['working_rule', 'List or open confirmed collaboration rules in the connected scope.', ruleSchema, store.work.workingRules],
     ['work_briefing', 'Recommend one collaboration intervention from task state and observed context.', briefingSchema, store.work.briefing],
     ['work_context', 'Read a bounded task briefing and references to matching adopted guidance.', briefingSchema, store.work.taskContext],

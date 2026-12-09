@@ -21,7 +21,7 @@ To use confirmed working rules and task briefings, see [Working rules and task b
 3. If work needs a decision or hits a blocker, use `wait` with the current revision and `detail`. Use `resume` with current revision and evidence after the condition changes. Record `done` after stage acceptance and cleanup. Include evidence and a cleanup account.
 4. Keep one checkpoint per active task with `work_note`. Use `action: "put"`, `kind: "checkpoint"`, `id: "checkpoint-<task_id>"`, `task_id`, `task_revision`, `expected_revision`, and `body`. Use note revision 0 on creation. Record the goal, accepted work, decisions, live effects, and the next check or action. Update the note when these change. Use `note` for other working text and `followup` for a scoped queue item. Archive completed items and closed task checkpoints. Working notes stay out of knowledge search.
 
-When work needs a plan tailored to the user's current rules, use [Dynamic workflows](WORKFLOWS.md).
+When work needs a plan tailored to the user's current rules or a reasoning method for an observed gap, use [Dynamic workflows](WORKFLOWS.md).
 
 Call `work_context` after you identify the current task at start, recovery, or a material change. When `work_task` returns `playbook_candidate` after completion, or when the user asks to repeat a method, use [Standing principles and reusable playbooks](PLAYBOOKS.md) to decide whether to propose adoption. Open only the named evidence that could change that decision. Use the same guide to turn an adopted method into a workflow proposal.
 

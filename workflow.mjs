@@ -1,17 +1,19 @@
 import { enumSchema, fail, fields, hash, id, idSchema, integerSchema as int, invalid, number, objectSchema as object, selected, stringSchema as str, text } from './contract.mjs';
 import { adoptionRef, adoptionState, checkPlaybook } from './playbook.mjs';
 import { compositionSchema } from './blocks.mjs';
+import { inquiryGapSchema, inquiryStep, inquiryStepSchema } from './inquiry.mjs';
 
 const sourceSchema = object({ id: idSchema, revision: int(1) }, ['id', 'revision']);
 const stepSchema = object({ id: idSchema, action: str(1000), acceptance: str(500), check: idSchema,
-  uses: { type: 'array', maxItems: 8, items: idSchema } }, ['id', 'acceptance']);
+  uses: { type: 'array', maxItems: 8, items: idSchema }, reasoning: inquiryStepSchema }, ['id', 'acceptance']);
 const proposal = { rationale: str(2000), working_rules: str(2000), sources: { type: 'array', maxItems: 8, items: sourceSchema },
   playbook: adoptionRef, adopted_principles: { type: 'array', maxItems: 3, items: adoptionRef },
   composition: compositionSchema,
   keep: int(0, 8), steps: { type: 'array', minItems: 1, maxItems: 8, items: stepSchema } };
-export const workflowSchema = object({ action: enumSchema('context', 'propose'), id: idSchema, expected_revision: int(1), ...proposal }, ['action', 'id']);
+export const workflowSchema = object({ action: enumSchema('context', 'propose', 'reason'), id: idSchema, expected_revision: int(1),
+  gap: inquiryGapSchema, question: str(512), ...proposal }, ['action', 'id']);
 const comparable = step => hash({ id: step.id, check: step.check ?? null, acceptance: step.acceptance, action: step.action ?? null,
-  uses: step.uses ?? [] });
+  uses: step.uses ?? [], reasoning: step.reasoning ?? null });
 const protectedGate = step => hash([step.id, step.check, step.acceptance]);
 function items(value, max, name, min = 0) {
   if (!Array.isArray(value) || value.length < min || value.length > max) invalid(`Supply ${min} to ${max} ${name}.`);
@@ -39,8 +41,14 @@ function build(args) {
     if (uses.some(key => !ids.has(key))) invalid('Each step source must be included with its revision.');
     return { id: id(step.id), acceptance: text(step.acceptance, 'acceptance', 500),
       ...(step.action === undefined ? {} : { action: text(step.action, 'step action', 1000) }),
-      ...(step.check === undefined ? {} : { check: id(step.check) }), ...(uses.length ? { uses } : {}) };
+      ...(step.check === undefined ? {} : { check: id(step.check) }), ...(uses.length ? { uses } : {}),
+      ...(step.reasoning === undefined ? {} : { reasoning: inquiryStep(step.reasoning, uses) }) };
   }), 'step IDs');
+  const earlier = new Set();
+  for (const step of steps) {
+    if (step.reasoning?.depends_on?.some(key => !earlier.has(key))) invalid('Reasoning dependencies must refer to earlier steps in this workflow.');
+    earlier.add(step.id);
+  }
   const used = new Set(steps.flatMap(step => step.uses ?? []));
   if (sources.some(source => !used.has(source.id))) invalid('Link each selected source to the steps it affects.');
   return { rationale: text(args.rationale, 'workflow rationale', 2000), working_rules: text(args.working_rules, 'user working rules', 2000),
