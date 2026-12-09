@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -131,6 +131,7 @@ test('MCP stdio opens the CLI store and can propose changes without committing t
   }
   const init = await request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
   assert.equal(init.result.protocolVersion, '2025-11-25');
+  assert.match(init.result.instructions, /work_followup/);
   p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const tools = (await request('tools/list')).result.tools;
   for (const name of ['memory_search', 'memory_open', 'memory_plan', 'memory_related', 'work_recover', 'work_workflow', 'working_rule', 'work_briefing', 'work_context', 'work_playbook', 'session_profile', 'work_coach', 'reasoning']) {
@@ -380,7 +381,7 @@ test('upgrading schema version 2 preserves collection identity and knowledge', t
   try { db.exec('DROP TABLE knowledge_accounts; DROP TABLE workflow_components; DROP TABLE method_occurrences; DROP TABLE operator_receipts; DROP TABLE session_profiles; DROP TABLE adoptions; DROP TABLE collaboration_rules; PRAGMA user_version=2;'); } finally { db.close(); }
   const result = ok(f, f.db, ['init']);
   assert.equal(result.store_id, first.store_id);
-  assert.equal(result.schema_version, 9);
+  assert.equal(result.schema_version, 10);
   assert.equal(result.initialized, false);
   assert.equal(ok(f, f.db, ['open', 'launch']).revision, 1);
   assert.deepEqual(invoke(f, 'working_rule', { action: 'list' }, workFlags).rules, []);
@@ -472,7 +473,7 @@ test('confirmed voice settings and quiet onboarding persist in their scope', t =
   try { db.exec('DROP TABLE knowledge_accounts; DROP TABLE workflow_components; DROP TABLE method_occurrences; DROP TABLE operator_receipts; DROP TABLE session_profiles; PRAGMA user_version=4;'); } finally { db.close(); }
   const migrated = ok(f, f.db, ['init']);
   assert.equal(migrated.store_id, installed.store_id);
-  assert.equal(migrated.schema_version, 9);
+  assert.equal(migrated.schema_version, 10);
   const get = (args, flags = workFlags) => invoke(f, 'session_profile', args, flags);
   const save = (args, pass = true) => (pass ? ok : cli)(f, f.db, ['profile-set', '--scope', 'yard/main'], args);
   const setup = get({ action: 'setup' });
@@ -562,7 +563,7 @@ test('complete operator review round trip over isolated, generic MCP connections
   try { sqlite.exec('DROP TABLE knowledge_accounts; DROP TABLE workflow_components; DROP TABLE method_occurrences; DROP TABLE operator_receipts; PRAGMA user_version=5;'); } finally { sqlite.close(); }
   const upgrade = ok(f, f.db, ['init']);
   assert.equal(upgrade.store_id, initial.store_id);
-  assert.equal(upgrade.schema_version, 9);
+  assert.equal(upgrade.schema_version, 10);
   const flags = ['--scope', 'yard/main'];
   const readOnly = await peer(t, f, flags, f.db, '2024-11-05');
   const agent = await peer(t, f, [...flags, '--working-write']);
@@ -713,7 +714,7 @@ test('checked block composition reuses definitions, selects compatible order, an
   try { sqlite.exec('DROP TABLE knowledge_accounts; DROP TABLE workflow_components; PRAGMA user_version=7;'); } finally { sqlite.close(); }
   const migrated = ok(f, f.db, ['init']);
   assert.equal(migrated.store_id, first.store_id);
-  assert.equal(migrated.schema_version, 9);
+  assert.equal(migrated.schema_version, 10);
   const scope = ['--scope', 'yard/main'];
   const agent = await peer(t, f, [...scope, '--working-write']);
   const operator = await peer(t, f, [...scope, '--operator']);
@@ -1035,4 +1036,142 @@ test('adaptive inquiry routes an observed gap and keeps checked contributions in
   const recovered = await task('read');
   assert.deepEqual(recovered.accepted.map(item => item.stage), ['frame']);
   assert.deepEqual((await workflow('reason')).sources, [{ id: 'launch', revision: 2 }]);
+});
+
+test('Memory Codemode composes read calls, branches, and projects one result over MCP and CLI', { timeout: 15000 }, async t => {
+  const f = fixture(t);
+  ok(f, f.db, ['init']);
+  const plan = ok(f, f.db, ['plan'], create());
+  ok(f, f.db, ['apply', plan.plan_id], plan);
+  const scope = ['--scope', 'yard/main'];
+  const agent = await peer(t, f, [...scope, '--working-write']);
+  const operator = await peer(t, f, [...scope, '--operator']);
+  const shared = await peer(t, f, [...scope, '--shared-read']);
+  for (const client of [operator, shared]) assert.ok(!(await client.tools()).some(item => item.name === 'memory_recipe'));
+  const discover = await agent.call('memory_recipe', { action: 'list' });
+  const tools = new Map(discover.tools.map(item => [item.name, item]));
+  for (const forbidden of ['memory_commit', 'work_task', 'memory_semantic_search', 'memory_recipe']) assert.ok(!tools.has(forbidden));
+  assert.deepEqual(tools.get('work_workflow').inputSchema.properties.action.enum, ['context']);
+  assert.ok(!Object.hasOwn(tools.get('work_evidence').inputSchema.properties, 'query'));
+  const task = 'visitor-inquiry';
+  await agent.call('work_task', { action: 'add', id: task, title: 'Visitor inquiry', goal: 'Find the entrance.',
+    stages: [{ id: 'inspect', acceptance: 'Locate the handover.' }] });
+  const doc = readFileSync(new URL('./CODEMODE.md', import.meta.url), 'utf8');
+  const recipe = JSON.parse(doc.match(/```json\n([\s\S]+?)\n```/)[1]);
+  const run = (script, pass = true) => agent.call('memory_recipe', { action: 'run', version: 1, script }, pass);
+  const ready = await agent.call('memory_recipe', recipe);
+  assert.deepEqual(ready, { version: 1, calls: 2, value: { action: 'inspect_live_state', stage: 'inspect', sources: [] } });
+  assert.deepEqual(ok(f, f.db, ['codemode', ...scope], recipe), ready);
+  await agent.call('work_task', { action: 'wait', id: task, expected_revision: 1, detail: 'Awaiting visitor reply.' });
+  assert.deepEqual(await agent.call('memory_recipe', recipe), { version: 1, calls: 1, value: { action: 'wait' } });
+  assert.equal((await agent.call('work_task', { action: 'read', id: task })).revision, 2);
+  const search = { as: 'found', call: 'memory_search', args: { query: 'riverside' } };
+  const open = { as: 'note', call: 'memory_open', args: { id: { $ref: ['found', 'hits', 0, 'id'] } } };
+  assert.deepEqual(await run({ steps: [search, open], return: { opened: { $ref: ['note', 'id'] },
+    matches: { $map: { over: { $ref: ['found', 'hits'] }, as: 'hit', value: { $ref: ['hit', 'title'] } } } } }),
+  { version: 1, calls: 2, value: { opened: 'launch', matches: ['Riverside launch'] } });
+  const forbidden = { as: 'write', call: 'work_task', args: { action: 'done', id: task } };
+  assert.equal((await run({ steps: [{ as: 'choose', if: false, then: { steps: [forbidden], return: null },
+    else: { steps: [], return: null } }], return: null }, false)).error.code, 'codemode_tool');
+  assert.equal((await run({ steps: [{ as: 'work', call: 'work_workflow', args: { action: 'propose', id: task } }], return: null }, false)).error.code, 'invalid_input');
+  assert.equal((await run({ steps: [{ as: 'packet', call: 'work_evidence', args: { id: task, query: 'entrance' } }], return: null }, false)).error.code, 'invalid_input');
+  assert.equal((await run({ steps: [search], return: { $ref: ['found', 'constructor'] } }, false)).error.code, 'invalid_input');
+  assert.equal((await run({ steps: [search], return: { $ref: ['found', 'missing'] } }, false)).error.code, 'codemode_missing');
+  assert.equal((await run({ steps: [], return: 'x'.repeat(16385) }, false)).error.code, 'codemode_limit');
+  assert.equal((await run({ steps: Array.from({ length: 17 }, (_, i) => ({ as: `s${i}`, call: 'memory_status' })), return: null }, false)).error.code, 'codemode_limit');
+  assert.equal((await run({ steps: [], return: { $map: { over: Array(21).fill(0), as: 'item', value: 0 } } }, false)).error.code, 'codemode_limit');
+});
+
+test('memory_tools prepares four reviewed operations and promotion changes status without changing node contents', { timeout: 15000 }, async t => {
+  const f = fixture(t);
+  ok(f, f.db, ['init']);
+  const scope = ['--scope', 'yard/main'];
+  const reader = await peer(t, f, scope);
+  const operator = await peer(t, f, [...scope, '--operator']);
+  const shared = await peer(t, f, [...scope, '--shared-read']);
+  assert.ok(!(await shared.tools()).some(tool => ['memory_tools', 'work_followup'].includes(tool.name)));
+  const tool = (args, pass = true) => reader.call('memory_tools', args, pass);
+  const commit = (review, pass = true) => operator.call('memory_commit', { review, approved_id: review.approval_id }, pass);
+  const id = 'visitor-access';
+  const content = { kind: 'doctrine', title: 'Visitor access rule', body: 'Visitors enter at the west gate.',
+    source: 'fixture:visitor-policy', authority: 'fixture:site-owner', applicability: 'During daytime', audience: 'shared' };
+  const write = { action: 'write', id, content };
+  const review = await tool(write);
+  assert.equal(review.operation, 'node');
+  assert.equal((await reader.call('memory_open', { id }, false)).error.code, 'not_found');
+  await commit(review);
+  const before = await reader.call('memory_open', { id });
+  assert.equal(before.revision, 1);
+  await commit(await tool({ action: 'write', id: 'visitor-source', content: { kind: 'source',
+    title: 'Site access note', body: 'The site owner recorded the gate.', source: 'fixture:note' } }));
+  await commit(await reader.call('memory_prepare', { operation: 'relationship', payload: { id: 'access-evidence', expected_revision: 0,
+    type: 'supports', from: 'visitor-source', from_revision: 1, to: id, to_revision: 1, reason: 'Records the original gate.', source: 'fixture:note' } }));
+  assert.equal((await reader.call('memory_related', { id })).hits[0].id, 'access-evidence');
+  assert.equal((await tool(write, false)).error.code, 'conflict');
+  const promote = { action: 'promote', id, expected_revision: 1, status: 'needs_review', reason: 'The site owner asked for a fresh access check.' };
+  assert.equal((await tool({ ...promote, changes: { body: 'Rewrite it.' } }, false)).error.code, 'invalid_input');
+  const statusReview = await tool(promote);
+  const statusResult = await commit(statusReview);
+  assert.equal(statusResult.result.revision, 2);
+  const { revision, status, status_reason, ...rest } = await reader.call('memory_open', { id });
+  const { revision: _beforeRev, ...original } = before;
+  assert.deepEqual(rest, original);
+  assert.equal(status, 'needs_review');
+  assert.equal(status_reason, promote.reason);
+  assert.equal(revision, 2);
+  assert.equal((await commit(statusReview)).already_committed, true);
+  assert.deepEqual(await reader.call('memory_open', { id, revision: 1 }), before);
+  assert.deepEqual((await reader.call('memory_related', { id })).hits, []);
+  assert.equal((await reader.call('memory_related', { id, include_stale: true })).hits[0].stale, true);
+  assert.equal((await shared.call('memory_search', { query: 'Visitor access', status: 'needs_review' })).hits[0].status, 'needs_review');
+  assert.equal((await tool({ ...promote, expected_revision: 2 }, false)).error.code, 'invalid_input');
+  const pending = await tool({ ...promote, expected_revision: 2, status: 'satisfied' });
+  const revisionReview = await tool({ action: 'patch', id, expected_revision: 2, changes: { body: 'Visitors enter at the south gate.' } });
+  await commit(revisionReview);
+  assert.equal((await commit(pending, false)).error.code, 'conflict');
+  const patched = await reader.call('memory_open', { id });
+  assert.equal(patched.status, 'needs_review');
+  assert.equal(patched.authority, before.authority);
+  assert.equal(patched.applicability, before.applicability);
+  assert.equal(patched.body, 'Visitors enter at the south gate.');
+  await commit(await tool({ action: 'delete', id, expected_revision: 3 }));
+  assert.equal((await reader.call('memory_open', { id }, false)).error.code, 'not_found');
+  assert.equal((await reader.call('memory_open', { id, revision: 3 })).body, patched.body);
+  assert.equal((await tool({ ...promote, expected_revision: 4 }, false)).error.code, 'not_found');
+});
+
+test('schema 9 upgrades existing node history and native discovery exposes independent scoped follow-ups', { timeout: 15000 }, async t => {
+  const f = fixture(t);
+  const original = ok(f, f.db, ['init']);
+  const plan = ok(f, f.db, ['plan'], create());
+  ok(f, f.db, ['apply', plan.plan_id], plan);
+  const db = new DatabaseSync(f.db);
+  try { db.exec('ALTER TABLE nodes DROP COLUMN status_reason; ALTER TABLE nodes DROP COLUMN status; PRAGMA user_version=9;'); }
+  finally { db.close(); }
+  const migrated = ok(f, f.db, ['init']);
+  assert.equal(migrated.store_id, original.store_id);
+  assert.equal(migrated.schema_version, 10);
+  assert.deepEqual(ok(f, f.db, ['open', 'launch']), ok(f, f.db, ['open', 'launch', '1']));
+  const scope = ['--scope', 'yard/main'];
+  const discover = ok(f, f.db, ['tools', ...scope]);
+  for (const name of ['memory_tools', 'work_note', 'work_task', 'work_followup', 'work_workflow']) {
+    assert.ok(discover.tools.some(item => item.name === name));
+    assert.match(discover.instructions, new RegExp(name));
+  }
+  const writer = await peer(t, f, [...scope, '--working-write']);
+  const reader = await peer(t, f, scope);
+  const other = await peer(t, f, ['--scope', 'yard/archive']);
+  const follow = (action, args = {}, pass = true) => writer.call('work_followup', { action, ...args }, pass);
+  await writer.call('work_note', { action: 'put', id: 'outline', expected_revision: 0, body: 'Visitor notes.' });
+  const reminder = { id: 'call-owner', expected_revision: 0, body: 'Call the site owner when available.' };
+  assert.equal((await reader.call('work_followup', { action: 'put', ...reminder }, false)).error.code, 'read_only');
+  await writer.call('work_task', { action: 'add', id: 'access', title: 'Access', goal: 'Confirm access.' });
+  const entry = await follow('put', { ...reminder, task_id: 'access', task_revision: 1 });
+  assert.equal(entry.kind, 'followup');
+  assert.deepEqual((await follow('list')).hits.map(item => item.id), ['call-owner']);
+  assert.equal((await other.call('work_followup', { action: 'read', id: entry.id }, false)).error.code, 'not_found');
+  assert.equal((await follow('archive', { id: 'outline', expected_revision: 1 }, false)).error.code, 'not_found');
+  await follow('archive', { id: entry.id, expected_revision: 1 });
+  assert.deepEqual((await follow('list')).hits, []);
+  assert.equal((await writer.call('work_task', { action: 'read', id: 'access' })).status, 'open');
 });

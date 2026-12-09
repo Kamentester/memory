@@ -4,16 +4,18 @@ export const kinds = ['claim', 'observation', 'assumption', 'principle', 'doctri
 export const relations = ['supports', 'challenges', 'depends-on', 'supersedes', 'applies-under', 'requires-before', 'contains'];
 const spaces = ['facts', 'learnings', 'hypotheses'];
 export const audiences = ['private', 'shared'];
+export const nodeStatuses = ['active', 'needs_review', 'satisfied'];
 export const audienceOf = row => row?.audience ?? 'private';
 export const graphBatchLimit = 16;
 const record = { action: enumSchema('put', 'retire'), id: idSchema, expected_revision: int(0) };
-const nodeFields = { kind: enumSchema(...kinds), title: str(160), assertion: str(1000), body: str(8192), source: str(1024),
+export const nodeFields = { kind: enumSchema(...kinds), title: str(160), assertion: str(1000), body: str(8192), source: str(1024),
   space: enumSchema(...spaces), authority: str(1024), applicability: str(2048), attribution: str(512) };
 const edgeFields = { type: enumSchema(...relations), from: idSchema, from_revision: int(1), to: idSchema, to_revision: int(1), reason: str(2048), source: str(1024) };
 export const graphSchemas = {
-  search: object({ query: str(200), kind: enumSchema(...kinds), space: enumSchema(...spaces), limit: int(1, 20), after: idSchema }, ['query']),
+  search: object({ query: str(200), kind: enumSchema(...kinds), space: enumSchema(...spaces), status: enumSchema(...nodeStatuses), limit: int(1, 20), after: idSchema }, ['query']),
   open: object({ id: idSchema, revision: int(1) }, ['id']),
-  plan: object({ ...record, ...nodeFields, audience: enumSchema(...audiences) }, ['id', 'expected_revision']),
+  plan: object({ ...record, action: enumSchema('put', 'retire', 'promote'), ...nodeFields, audience: enumSchema(...audiences),
+    status: enumSchema(...nodeStatuses), status_reason: str(1000) }, ['id', 'expected_revision']),
   edgeOpen: object({ id: idSchema, revision: int(1) }, ['id']),
   edgePlan: object({ ...record, ...edgeFields, audience: enumSchema(...audiences) }, ['id', 'expected_revision']),
   related: object({ id: idSchema, type: enumSchema(...relations), direction: enumSchema('in', 'out', 'both'), include_stale: { type: 'boolean' }, limit: int(1, 20), after: idSchema }, ['id']),
@@ -50,12 +52,22 @@ export const audienceMigration = ['nodes', 'relationships'].map(table => `
 ALTER TABLE ${table} ADD COLUMN audience TEXT NOT NULL DEFAULT 'private' CHECK (audience IN ('private','shared'));
 CREATE TRIGGER ${table}_audience_immutable BEFORE UPDATE OF audience ON ${table}
 WHEN NEW.audience <> OLD.audience BEGIN SELECT RAISE(ABORT, 'Graph audience is immutable'); END;`).join('\n');
+export const nodeStatusMigration = `
+  ALTER TABLE nodes ADD COLUMN status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','needs_review','satisfied'));
+  ALTER TABLE nodes ADD COLUMN status_reason TEXT;
+`;
 
 function classify(target, args) {
   fields(args, Object.keys((target === 'node' ? graphSchemas.plan : graphSchemas.edgePlan).properties));
-  const action = selected(args.action ?? 'put', ['put', 'retire'], 'action');
+  const action = selected(args.action ?? 'put', target === 'node' ? ['put', 'retire', 'promote'] : ['put', 'retire'], 'action');
   const base = { action, id: id(args.id), expected_revision: number(args.expected_revision, 'expected_revision', 0) };
   if (action === 'retire') { fields(args, Object.keys(record)); return base; }
+  if (action === 'promote') {
+    fields(args, ['action', 'id', 'expected_revision', 'status', 'status_reason']);
+    return { ...base, status: selected(args.status, nodeStatuses, 'node status'),
+      status_reason: text(args.status_reason, 'status reason', 1000) };
+  }
+  if (target === 'node' && (args.status !== undefined || args.status_reason !== undefined)) invalid('Use a status-only promotion to change node status.');
   if (args.audience !== undefined) base.audience = selected(args.audience, audiences, 'audience');
   if (target === 'relationship') {
     const from = id(args.from), to = id(args.to);
@@ -85,6 +97,10 @@ function view(row) {
   const result = { ...row, retired: Boolean(row.retired) };
   // Preserve the existing wire shape and v2 plan seals for default/private records.
   if (result.audience === 'private') delete result.audience;
+  if (result.status_reason == null) {
+    delete result.status_reason;
+    if (result.status === 'active') delete result.status;
+  }
   return result;
 }
 const kindsSQL = { node: ['nodes', 'node_versions'], relationship: ['relationships', 'relationship_versions'] };
@@ -119,6 +135,10 @@ export function graph(db, store_id, canApply, shared = false) {
     if (revision !== change.expected_revision) fail('conflict', `Current revision: ${revision}. Read it and prepare a fresh plan.`);
     if (revision === Number.MAX_SAFE_INTEGER) fail('capacity', 'This record has reached its revision limit.');
     if (change.action === 'retire' && (!before || before.retired)) fail('not_found', 'Retirement requires an active record.');
+    if (change.action === 'promote') {
+      if (!before || before.retired) fail('not_found', 'Promotion requires a non-retired node.');
+      if ((before.status ?? 'active') === change.status) invalid('Choose a different node status.');
+    }
     if (before && change.audience !== undefined && change.audience !== audienceOf(before)) {
       invalid('Audience is immutable; use a new ID for a different audience.');
     }
@@ -154,16 +174,18 @@ export function graph(db, store_id, canApply, shared = false) {
   }
   function project(change, before) {
     const retired = change.action === 'retire';
-    const { action: _action, expected_revision: _expected, ...data } = retired ? before : change;
-    return view({ ...data, revision: change.expected_revision + 1, retired, audience: change.audience ?? audienceOf(before) });
+    const status = change.action === 'promote' ? { status: change.status, status_reason: change.status_reason }
+      : before?.status === undefined ? {} : { status: before.status, status_reason: before.status_reason };
+    const { action: _action, expected_revision: _expected, ...data } = retired || change.action === 'promote' ? before : change;
+    return view({ ...data, ...status, revision: change.expected_revision + 1, retired, audience: change.audience ?? audienceOf(before) });
   }
   function save(target, row) {
     const [table, versions] = kindsSQL[target];
     const featureColumns = target === 'node'
-      ? ['kind', 'title', 'assertion', 'body', 'source', 'space', 'authority', 'applicability', 'attribution']
+      ? ['kind', 'title', 'assertion', 'body', 'source', 'space', 'authority', 'applicability', 'attribution', 'status', 'status_reason']
       : ['type', 'from_id', 'from_revision', 'to_id', 'to_revision', 'reason', 'source'];
     const keys = ['id', 'revision', ...featureColumns, 'retired', 'audience'];
-    const values = { ...row, retired: Number(row.retired), audience: audienceOf(row) };
+    const values = { ...row, retired: Number(row.retired), audience: audienceOf(row), status: row.status ?? 'active', status_reason: row.status_reason ?? null };
     db.prepare(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})
       ON CONFLICT(id) DO UPDATE SET ${keys.slice(1).map(key => `${key}=excluded.${key}`).join(',')}`).run(...keys.map(key => values[key]));
     db.prepare(`INSERT INTO ${versions} VALUES (?,?,?)`).run(row.id, row.revision, JSON.stringify(row));
@@ -213,10 +235,12 @@ export function graph(db, store_id, canApply, shared = false) {
       const { limit, after } = bounds(args);
       const kind = args.kind === undefined ? null : selected(args.kind, kinds, 'node kind');
       const space = args.space === undefined ? null : selected(args.space, spaces, 'space');
-      return page(db.prepare(`SELECT id,revision,kind,title,assertion,source FROM nodes
-        WHERE id > ? AND retired=0 ${shared ? "AND audience='shared'" : ''} AND (? IS NULL OR kind=?) AND (? IS NULL OR space=?) AND (
-          instr(lower(id),lower(?)) OR instr(lower(title),lower(?)) OR instr(lower(assertion),lower(?)) OR instr(lower(body),lower(?))
-        ) ORDER BY id LIMIT ?`).all(after, kind, kind, space, space, query, query, query, query, limit + 1), limit);
+      const status = args.status === undefined ? null : selected(args.status, nodeStatuses, 'node status');
+      const rows = db.prepare(`SELECT id,revision,kind,title,assertion,source,status FROM nodes
+        WHERE id > ? AND retired=0 ${shared ? "AND audience='shared'" : ''} AND (? IS NULL OR kind=?) AND (? IS NULL OR space=?) AND
+          (? IS NULL OR status=?) AND (instr(lower(id),lower(?)) OR instr(lower(title),lower(?)) OR instr(lower(assertion),lower(?)) OR instr(lower(body),lower(?)))
+        ORDER BY id LIMIT ?`).all(after, kind, kind, space, space, status, status, query, query, query, query, limit + 1);
+      return page(rows.map(({ status, ...row }) => status === 'active' ? row : { ...row, status }), limit);
     },
     open: args => open('node', args), edgeOpen: args => open('relationship', args),
     plan: args => plan('node', args), edgePlan: args => plan('relationship', args), batch,

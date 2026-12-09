@@ -17,7 +17,9 @@ import { packetSchema } from './task-evidence.mjs';
 import { maintenanceSchema } from './knowledge-maintenance.mjs';
 import { portableSchema } from './portable-exchange.mjs';
 import { componentsSchema } from './blocks.mjs';
+import { codemodeSchema, memoryCodemode } from './codemode.mjs';
 import { decisionSchema } from './decision.mjs';
+import { memoryToolsSchema, nodeTools } from './memory-tools.mjs';
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const info = { name: 'memory', version: '0.2.0' };
 function runtime(store, profile, operator, shared) {
@@ -26,20 +28,22 @@ function runtime(store, profile, operator, shared) {
       if (Object.keys(args).length) fail('invalid_input', 'Status takes no arguments.');
       return store.state;
     }],
-    ['memory_search', 'Find current knowledge by literal text and optional node type or space.', graphSchemas.search, store.graph.search],
+    ['memory_search', 'Call when the user refers to earlier work and a named fact is missing. Find nodes by literal text; narrow by type, space, or status. Open the relevant revision before relying on it.', graphSchemas.search, store.graph.search],
     ['memory_semantic_search', 'Use local QMD for hybrid retrieval over active knowledge nodes.', semanticSchema, args => semantic(store, args)],
     ['memory_qmd_status', 'Inspect QMD model roles and explain how the operator can select local GGUF files. Does not change settings.', objectSchema({}), modelStatus],
-    ['memory_open', 'Read a knowledge node by ID and optional revision.', graphSchemas.open, store.graph.open],
+    ['memory_open', 'Open a node by ID for its contents and source. Pass a revision for a pinned reference. Omitted status means active; needs_review is not evidence of continued applicability.', graphSchemas.open, store.graph.open],
+    ['memory_tools', 'For durable graph knowledge: write creates, patch edits selected fields, delete retires, and promote changes status only. Open the current revision before changing a node. Returns a review; show it to the operator and use a separate operator connection to commit.', memoryToolsSchema, nodeTools(store)],
     ['memory_plan', 'Prepare a reviewed node change. This saves nothing.', graphSchemas.plan, store.graph.plan],
     ['memory_related', 'Read one hop of typed relationships with pinned endpoint revisions.', graphSchemas.related, store.graph.related],
     ['memory_edge_open', 'Read a relationship by ID and optional revision.', graphSchemas.edgeOpen, store.graph.edgeOpen],
     ['memory_edge_plan', 'Prepare a reviewed relationship change. This saves nothing.', graphSchemas.edgePlan, store.graph.edgePlan],
     ['memory_review_schema', 'Read the payload schema for a reviewed operation.', reviewSchema, reviewInput],
     ['memory_prepare', 'Validate and preview a change for operator review. Saves nothing.', prepareSchema, store.review.prepare],
-    ['work_task', 'Read or change the task ledger in the connected project and branch.', workSchemas.task, store.work.task, true],
-    ['work_note', 'Read or change scoped notes, checkpoints, and follow-ups.', workSchemas.note, store.work.note, true],
-    ['work_recover', 'Read active tasks or recover a selected task with its checkpoint and current stage.', workSchemas.recover, store.work.recover],
-    ['work_workflow', 'Read workflow context, choose a reasoning method for an observed gap, or propose a reviewed workflow.', workflowSchema, store.work.workflow],
+    ['work_task', 'List pending work or record task stages, blockers, and completion in this project and branch. Writes require working-write and the current task revision; a required check needs an operator receipt.', workSchemas.task, store.work.task, true],
+    ['work_note', 'Store working context or a checkpoint, not durable guidance. For a checkpoint use checkpoint-<task_id>, task_id, and the current task_revision. Writes require working-write. Use work_followup for reminders.', workSchemas.note, store.work.note, true],
+    ['work_followup', 'List reminders when resuming a scope. Put a pending next action; archive it after resolution. To link a task, supply its current revision. Put and archive require working-write. This does not change the task or graph.', workSchemas.followup, store.work.followup, true],
+    ['work_recover', 'Call after interruption or when asked to continue. With no ID, list open and waiting tasks; with an ID, read its checkpoint, stage, and next route. On wait or stop, do not replay work.', workSchemas.recover, store.work.recover],
+    ['work_workflow', 'Use context before planning, reason for an observed analytical gap, or propose with the current task revision. A proposal changes nothing until a separate operator reviews and commits it.', workflowSchema, store.work.workflow],
     ['working_rule', 'List or open confirmed collaboration rules in the connected scope.', ruleSchema, store.work.workingRules],
     ['work_briefing', 'Recommend one collaboration intervention from task state and observed context.', briefingSchema, store.work.briefing],
     ['work_context', 'Read a bounded task briefing and references to matching adopted guidance.', briefingSchema, store.work.taskContext],
@@ -47,7 +51,7 @@ function runtime(store, profile, operator, shared) {
     ['work_coach', 'Offer one collaboration tip when observed task conditions warrant it.', coachSchema, store.work.coach],
     ['work_playbook', 'Inspect adopted guidance or propose a reviewed workflow from a matching playbook.', playbookSchema, store.work.playbook],
     ['work_components', 'Find, read, or assemble versioned reusable blocks into a checked workflow proposal.', componentsSchema, store.work.components],
-    ['memory_account', 'Read source-backed accounts or inspect retirement impact.', maintenanceSchema, store.maintenance.inspect],
+    ['memory_account', 'Read a source-backed account or call impact before proposing retirement. Inspect linked records and their exact revisions before deciding what should change.', maintenanceSchema, store.maintenance.inspect],
     ['memory_portable', 'Read the neutral starter pack or export a current plan without task evidence.', portableSchema, store.exchange.inspect],
     ['memory_decision', 'Prepare selected evidence for a local decision model or check the shape and current citations of its advisory output. Does not run the model or grant authority.', decisionSchema, store.decision],
     ['work_evidence', 'Read a bounded task packet with required revisions, block evidence state, and optional discovery.', packetSchema, args => {
@@ -77,9 +81,14 @@ function runtime(store, profile, operator, shared) {
     const allowed = new Set(['memory_status', 'memory_search', 'memory_open', 'memory_related', 'memory_edge_open', 'memory_account']);
     definitions = definitions.filter(([name]) => allowed.has(name));
   }
+  if (!shared && !operator) definitions.push(['memory_recipe', 'Discover or compose bounded read-only Memory calls. Returns only the selected result.',
+    codemodeSchema, memoryCodemode(definitions, store.readSnapshot)]);
   if (operator) definitions.push(['memory_commit', 'Commit the exact payload approved by the operator.',
     commitSchema, store.review.commit, 'operator']);
   return {
+    instructions: shared
+      ? 'This connection reads shared graph records only. Search by the named subject, then open the exact relevant node revision.'
+      : 'Start with memory_status to confirm the collection and scope. When continuing work, call work_recover; wait on blockers and inspect live effects before retrying. Use work_task for progress, work_note for context, and work_followup for reminders. When a request refers to earlier work, search for the named fact and open its revision. Use work_workflow for reviewed plans and memory_tools for durable node changes. Only an operator commit can adopt guidance or commit a reviewed graph change. No skill or hook is required.',
     tools: definitions.map(([name, description, inputSchema, _run, workMutation]) => ({
       name, description, inputSchema, annotations: { readOnlyHint: !(workMutation === 'operator' || (workMutation && store.state.working_write)), openWorldHint: false },
     })),
@@ -91,7 +100,7 @@ const encode = value => JSON.stringify(value);
 const errorDetails = e => e instanceof MemoryError
   ? { code: e.code, message: e.message }
   : { code: 'unavailable', message: 'The local store could not complete the operation. Check the store and its permissions.' };
-const usage = 'Usage: node memory.mjs <init|mcp|tools|call TOOL|search QUERY [LIMIT [AFTER]]|open ID [REVISION]|plan|apply PLAN_ID|receipt|workflow-apply PLAN_ID|rule-set|guidance-set|profile-set> --db ABSOLUTE_PATH [--scope PROJECT/BRANCH] [--working-write] [--shared-read] [--operator (mcp only)] [--profile ABSOLUTE_JSON]';
+const usage = 'Usage: node memory.mjs <init|mcp|tools|call TOOL|codemode|search QUERY [LIMIT [AFTER]]|open ID [REVISION]|plan|apply PLAN_ID|receipt|workflow-apply PLAN_ID|rule-set|guidance-set|profile-set> --db ABSOLUTE_PATH [--scope PROJECT/BRANCH] [--working-write] [--shared-read] [--operator (mcp only)] [--profile ABSOLUTE_JSON]';
 async function emit(value) {
   if (!stdout.write(encode(value) + '\n')) await once(stdout, 'drain');
 }
@@ -145,7 +154,7 @@ function protocol(api) {
     if (method === 'initialize') {
       if (version || typeof params?.protocolVersion !== 'string') return err(-32602, 'Invalid initialize parameters');
       version = versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0];
-      return ok({ protocolVersion: version, capabilities: { tools: {} }, serverInfo: info });
+      return ok({ protocolVersion: version, capabilities: { tools: {} }, serverInfo: info, instructions: api.instructions });
     }
     if (!ready) return err(-32002, 'Initialize the connection first');
     if (method === 'tools/list') return ok({ tools: api.tools });
@@ -187,7 +196,7 @@ async function serve(api) {
 }
 
 const [command, ...args] = process.argv.slice(2);
-const counts = new Map([['init', [0, 0]], ['mcp', [0, 0]], ['tools', [0, 0]], ['call', [1, 1]],
+const counts = new Map([['init', [0, 0]], ['mcp', [0, 0]], ['tools', [0, 0]], ['call', [1, 1]], ['codemode', [0, 0]],
   ['search', [1, 3]], ['open', [1, 2]], ['plan', [0, 0]], ['apply', [1, 1]], ['receipt', [0, 0]], ['workflow-apply', [1, 1]], ['rule-set', [0, 0]], ['guidance-set', [0, 0]], ['profile-set', [0, 0]]]);
 function integerArg(arg) {
   if (!/^\d+$/.test(arg)) fail('invalid_input', 'Use a decimal integer.');
@@ -234,7 +243,8 @@ async function main() {
     if (command === 'plan') return await emit(store.graph.plan(await jsonInput()));
     const api = runtime(store, options.get('--profile'), operatorConnection, shared);
     if (command === 'mcp') return await serve(api);
-    if (command === 'tools') return await emit({ tools: api.tools });
+    if (command === 'tools') return await emit({ instructions: api.instructions, tools: api.tools });
+    if (command === 'codemode') return await emit(api.dispatch.get('memory_recipe')(await jsonInput()));
     const handler = api.dispatch.get(a);
     if (!handler) fail('unknown_tool', 'Choose a tool from the tools command.');
     return await emit(handler(await jsonInput()));

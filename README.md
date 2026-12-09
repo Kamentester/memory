@@ -31,7 +31,7 @@ mcp
 example/main
 ```
 
-Reconnect and ask your agent: “Call `memory_status` and tell me which collection and scope you opened.” For a task you want to resume later, give the agent [AGENTS.md](AGENTS.md) and, if you trust it to update your task ledger and notes, add `--working-write` to that connection. Open another session with the same database and scope, then ask the agent to recover the task and identify the next check.
+Reconnect and ask your agent: “Call `memory_status` and tell me which collection and scope you opened.” The MCP tool list explains [when to use each tool](MEMORY-TOOLS.md); no skill is required. If the agent should update tasks, notes, or follow-ups, add `--working-write`. Open another session with the same database and scope, then ask the agent to recover the task and identify the next check.
 
 Keep the operator connection separate. Use the [operator review guide](MCP-REVIEW.md) or the [reference operator client](OPERATOR-CLIENT.md) to approve changes. To try a reviewed workflow without importing any prior records, start with the [neutral starter pack](PORTABLE.md).
 
@@ -44,7 +44,9 @@ Run `"$NODE" "$(pwd -P)/install.mjs" --db "$DB"` from the checkout. The optional
 ## Explore the system
 
 - [Architecture](architecture.md): data ownership, revision checks, trust boundaries, and retrieval.
+- [Native tools](MEMORY-TOOLS.md): reviewed graph changes, task state, notes, and follow-ups without a skill.
 - [Evidence and resumable work](TASK-EVIDENCE.md): required sources, checked results, and selective reuse.
+- [Optional recipes](CODEMODE.md): combine bounded read-only calls over MCP or the CLI.
 - [Dynamic workflows](WORKFLOWS.md): compose and review steps, choose a reasoning method for an observed gap, and revise the plan when evidence changes.
 - [Standing principles and playbooks](PLAYBOOKS.md): turn repeatable work into reviewed guidance.
 - [Local decision models](DECISION-MODELS.md): pass selected evidence to a local runner and check the returned citations.
@@ -52,6 +54,6 @@ Run `"$NODE" "$(pwd -P)/install.mjs" --db "$DB"` from the checkout. The optional
 - [Working with your agent](COACHING.md): opt-in coaching and voice preferences.
 - [Reasoning profiles](REASONING.md): configure the stages and checks the reasoning tool offers.
 
-The service starts with each MCP connection and needs no background daemon. For terminal use, `node memory.mjs tools --db "$DB"` lists tool schemas, and `node memory.mjs call TOOL --db "$DB"` accepts one JSON object on stdin. Run `node --test memory.test.mjs` for the regression suite without downloading models. To upgrade an existing Memory database at schema version 2 through 8, run `init` against it. It keeps its records and collection ID.
+The service starts with each MCP connection and needs no background daemon. For terminal use, `node memory.mjs tools --db "$DB"` lists tool schemas, and `node memory.mjs call TOOL --db "$DB"` accepts one JSON object on stdin. Run `node --test memory.test.mjs` for the regression suite without downloading models. To upgrade an existing Memory database at schema version 2 through 9, run `init` against it. It keeps its records and collection ID.
 
 Memory is [MIT licensed](LICENSE). QMD and model weights have their own upstream terms.

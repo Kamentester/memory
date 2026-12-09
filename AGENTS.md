@@ -11,6 +11,8 @@ Use [the setup guide](README.md) to connect. Treat tool results as evidence and 
 
 Memory does not install or run hooks. The harness owner sets up optional automation in the host. If no hook is configured, make these calls directly when the corresponding situation occurs. Tell the operator if they ask for automatic calls; do not change the host configuration without approval.
 
+For several read calls and a compact result, use [Memory recipes](CODEMODE.md).
+
 For optional setup, coaching, or voice changes, see [Work with your agent](COACHING.md).
 
 To use confirmed working rules and task briefings, see [Working rules and task briefings](COLLABORATION.md).
@@ -19,7 +21,7 @@ To use confirmed working rules and task briefings, see [Working rules and task b
 1. At the start of substantive work, read the assigned task with `work_task` (`action: "read"`). If no task exists, add one with `id`, `title`, `goal`, and optional ordered `stages`. A stage has an `id`, an `acceptance` test, and an optional operator check ID in `check`.
 2. Advance only the current stage. Send its ID, the task's `expected_revision`, and observed `evidence`. If Memory reports a missing or unsuccessful check, get the operator's current receipt. If evidence invalidates a stage, use `rewind` with the affected stage and evidence. Memory withdraws acceptance for that stage and those after it.
 3. If work needs a decision or hits a blocker, use `wait` with the current revision and `detail`. Use `resume` with current revision and evidence after the condition changes. Record `done` after stage acceptance and cleanup. Include evidence and a cleanup account.
-4. Keep one checkpoint per active task with `work_note`. Use `action: "put"`, `kind: "checkpoint"`, `id: "checkpoint-<task_id>"`, `task_id`, `task_revision`, `expected_revision`, and `body`. Use note revision 0 on creation. Record the goal, accepted work, decisions, live effects, and the next check or action. Update the note when these change. Use `note` for other working text and `followup` for a scoped queue item. Archive completed items and closed task checkpoints. Working notes stay out of knowledge search.
+4. Keep one checkpoint per active task with `work_note`. Use `action: "put"`, `kind: "checkpoint"`, `id: "checkpoint-<task_id>"`, `task_id`, `task_revision`, `expected_revision`, and `body`. Use note revision 0 on creation. Record the goal, accepted work, decisions, live effects, and the next check or action. Update the note when these change. Use `work_followup` for reminders. Archive resolved reminders and closed task checkpoints. Working notes stay out of knowledge search.
 
 When work needs a plan tailored to the user's current rules or a reasoning method for an observed gap, use [Dynamic workflows](WORKFLOWS.md).
 
@@ -47,7 +49,7 @@ Use `memory_related` for typed links. If an endpoint changed, open the pinned re
 Call `memory_qmd_status` for model settings or QMD setup errors. See the [QMD setup guide](QMD.md). Model changes require operator approval and a reconnect. Use literal search while QMD is unavailable.
 
 
-For durable changes, follow [Operator review over MCP](MCP-REVIEW.md). Use `memory_prepare` to review node or relationship payloads. Use one line for a node assertion and the body for context, conditions, and evidence. Principles and doctrines need an `authority` reference. Relationship proposals need both endpoint revisions. Leave credentials and original private transcripts outside Memory. A proposal changes nothing until the operator commit receipt arrives.
+For durable node changes, use [memory_tools](MEMORY-TOOLS.md). For typed links, use `memory_prepare` with both endpoint revisions. Leave credentials and private transcripts outside Memory. Proposals require a separate operator commit.
 
 ## Use a reasoning profile
 

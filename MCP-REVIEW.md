@@ -2,6 +2,8 @@
 
 Connect an agent to the stdio server as shown in the [quick start](README.md#try-it-without-model-downloads). Add `--working-write` only if that agent may maintain the scoped task ledger and working notes. Check the collection ID and scope with `memory_status`.
 
+For a node change, use [`memory_tools`](MEMORY-TOOLS.md) to prepare the review directly. Submit its returned review through the same operator connection below.
+
 Connect a **separate operator-controlled MCP client** to the same database and explicit scope. Use the same launch arguments, with `--operator` instead of `--working-write`. Only this connection exposes `memory_commit`. Keep its configuration and pipes outside the agent's control. The operator client must show the exact pending change and obtain a human approval before calling the tool. If a host cannot isolate the operator connection, leave it unconfigured in that host. Use the CLI fallback or a separate trusted MCP client.
 
 The operator flag is a local launch capability. It is not a password, a remote authentication mechanism, or a sandbox against programs with unrestricted access to the account or database. Do not proxy the operator connection into an agent's tool list. An approval ID identifies the reviewed content; it is not a secret or proof of consent.

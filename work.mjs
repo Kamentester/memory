@@ -19,6 +19,8 @@ export const workSchemas = {
     status: enumSchema(...statuses), stage: idSchema, detail: str(2000), evidence: str(2000), cleanup: str(2000), ...paging }, ['action']),
   note: object({ action: enumSchema('list', 'read', 'put', 'archive'), id: idSchema, expected_revision: int(0), kind: enumSchema(...noteKinds),
     body: str(8192), task_id: idSchema, task_revision: int(1), ...paging }, ['action']),
+  followup: object({ action: enumSchema('list', 'read', 'put', 'archive'), id: idSchema, expected_revision: int(0),
+    body: str(8192), task_id: idSchema, task_revision: int(1), ...paging }, ['action']),
   recover: object({ id: idSchema, ...paging }),
   receipt: object({ id: idSchema, expected_revision: int(1), stage: idSchema, check: idSchema, success: { type: 'boolean' }, evidence: str(2000), artifacts: proofSchema },
     ['id', 'expected_revision', 'stage', 'check', 'success', 'evidence']),
@@ -120,7 +122,7 @@ export function work(db, scope, writable, operator, storeId) {
       checkpoint, workflow_playbook: task.workflow?.playbook ?? null, workflow_recipe: task.workflow?.composition?.recipe ?? null,
     }, brief, guidance.select(args.signals), () => components.inspect({ action: 'route', signals: args.signals }));
   }
-  return {
+  const api = {
     evidencePacket(args) {
       fields(args, ['id']);
       return transaction(db, () => {
@@ -310,12 +312,16 @@ export function work(db, scope, writable, operator, storeId) {
         return candidate ? { ...saved, playbook_candidate: candidate } : saved;
       });
     },
-    note(args) {
+    followup(args) {
+      fields(args, Object.keys(workSchemas.followup.properties));
+      return api.note(args, 'followup');
+    },
+    note(args, onlyKind) {
       fields(args, Object.keys(workSchemas.note.properties));
       const action = selected(args.action, ['list', 'read', 'put', 'archive'], 'note action');
       if (action === 'list') {
         fields(args, ['action', 'kind', 'limit', 'after']);
-        const kind = args.kind === undefined ? null : selected(args.kind, noteKinds, 'note kind');
+        const kind = onlyKind ?? (args.kind === undefined ? null : selected(args.kind, noteKinds, 'note kind'));
         const { limit, after } = bounds(args);
         return { scope, ...page(db.prepare(`SELECT id,revision,kind,task_id,task_revision FROM work_notes
           WHERE scope=? AND id > ? AND archived=0 AND (? IS NULL OR kind=?) ORDER BY id LIMIT ?`).all(scope, after, kind, kind, limit + 1), limit) };
@@ -324,12 +330,13 @@ export function work(db, scope, writable, operator, storeId) {
       if (action === 'read') {
         fields(args, ['action', 'id']);
         const note = getNote(key);
-        if (!note) fail('not_found', 'No note with that ID in the connected scope.');
+        if (!note || (onlyKind && note.kind !== onlyKind)) fail('not_found', 'No matching working record in this scope.');
         return { scope, ...note };
       }
       requireWrite();
       return transaction(db, () => {
         const before = getNote(key);
+        if (onlyKind && before && before.kind !== onlyKind) fail('not_found', 'No matching working record in this scope.');
         const revision = (before?.revision ?? 0) + 1;
         revisions(args.expected_revision, revision - 1);
         if (action === 'archive') {
@@ -339,7 +346,7 @@ export function work(db, scope, writable, operator, storeId) {
         } else {
           fields(args, ['action', 'id', 'expected_revision', 'kind', 'body', 'task_id', 'task_revision']);
           if (!before && db.prepare('SELECT count(*) AS n FROM work_notes WHERE scope=?').get(scope).n >= 10000) fail('capacity', 'This scope has reached its note limit.');
-          const kind = selected(args.kind ?? 'note', noteKinds, 'note kind');
+          const kind = onlyKind ?? selected(args.kind ?? 'note', noteKinds, 'note kind');
           if (before && before.kind !== kind) invalid('Use a new ID for a different note kind.');
           const taskId = args.task_id === undefined ? null : id(args.task_id);
           if (kind === 'checkpoint' && (taskId === null || key !== `checkpoint-${taskId}`)) {
@@ -401,4 +408,5 @@ export function work(db, scope, writable, operator, storeId) {
       }, !preview);
     },
   };
+  return api;
 }

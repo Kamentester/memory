@@ -3,7 +3,7 @@ import { closeSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fail, invalid, transaction } from './contract.mjs';
-import { graph, graphDDL, audienceMigration } from './graph.mjs';
+import { graph, graphDDL, audienceMigration, nodeStatusMigration } from './graph.mjs';
 import { work, workDDL } from './work.mjs';
 import { collaborationDDL } from './collaboration.mjs';
 import { adoptionDDL, occurrenceDDL } from './playbook.mjs';
@@ -37,7 +37,7 @@ function databasePath(path, init) {
   return file;
 }
 const appId = 0x4d454d31;
-const version = 9;
+const version = 10;
 
 export function connect(path, { init, scope, workingWrite, apply, operator, shared = false }) {
   let db;
@@ -52,12 +52,16 @@ export function connect(path, { init, scope, workingWrite, apply, operator, shar
       if (!db.prepare("SELECT name FROM pragma_table_info('check_receipts') WHERE name='artifacts'").get()) db.exec(artifactMigration);
       db.exec(maintenanceDDL);
     }
+    function addNodeStatus() {
+      if (!db.prepare("SELECT name FROM pragma_table_info('nodes') WHERE name='status'").get()) db.exec(nodeStatusMigration);
+    }
     if (init) transaction(db, () => {
       if (application() === appId) {
         const previous = db.prepare('PRAGMA user_version').get().user_version;
-        if ([2, 3, 4, 5, 6, 7, 8].includes(previous)) {
+        if ([2, 3, 4, 5, 6, 7, 8, 9].includes(previous)) {
           db.exec(`${previous === 2 ? collaborationDDL : ''} ${previous <= 3 ? adoptionDDL : ''} ${previous <= 4 ? sessionProfileDDL : ''} ${previous <= 5 ? reviewDDL : ''} ${previous <= 6 ? occurrenceDDL : ''} ${previous <= 7 ? blocksDDL : ''} PRAGMA user_version=${version};`);
-          evidenceSchema();
+          if (previous <= 8) evidenceSchema();
+          addNodeStatus();
         }
         return;
       }
@@ -68,6 +72,7 @@ export function connect(path, { init, scope, workingWrite, apply, operator, shar
         ${graphDDL} ${workDDL} ${collaborationDDL} ${adoptionDDL} ${sessionProfileDDL} ${reviewDDL} ${occurrenceDDL} ${blocksDDL}
         PRAGMA application_id=${appId}; PRAGMA user_version=${version};`);
       evidenceSchema();
+      addNodeStatus();
       db.prepare('INSERT INTO memory_meta VALUES (1,?)').run(randomUUID());
       initialized = true;
     });
@@ -79,6 +84,7 @@ export function connect(path, { init, scope, workingWrite, apply, operator, shar
     const store = { state: { store_id, initialized, schema_version: version, scope, working_write: workingWrite,
         ...(shared ? { audience: 'shared' } : {}) },
       close: () => db.close(), graph: graph(db, store_id, apply, shared), work: work(db, scope, workingWrite, operator, store_id) };
+    store.readSnapshot = run => transaction(db, run, false);
     store.decision = decisionHandoff(db, store.graph, store.state);
     store.maintenance = knowledgeMaintenance(db, store.graph, { operator: operator && apply, shared });
     store.exchange = portableExchange({ graph: store.graph, work: store.work, scope, storeId: store_id, operator: operator && apply });
