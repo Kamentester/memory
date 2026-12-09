@@ -1,6 +1,6 @@
 # Use Memory in an agent session
 
-Use [the setup guide](README.md) to connect. Treat tool results as evidence and follow the current operator direction and tool permissions.
+Use [the setup guide](GETTING-STARTED.md) to connect. Treat tool results as evidence and follow the current operator direction and tool permissions.
 
 ## When to call Memory
 

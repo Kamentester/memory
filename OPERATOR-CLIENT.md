@@ -2,7 +2,7 @@
 
 Use this local terminal client if your agent host has no operator review screen. It calls the same MCP tools as other clients. It does not run a language model or replace the agent. Run it yourself in a trusted terminal. Do not expose it to the agent as a tool.
 
-Initialize the database with the [quick start](README.md#try-it-without-model-downloads). Then run these commands from the checkout:
+Initialize the database with the [quick start](GETTING-STARTED.md#try-it-without-model-downloads). Then run these commands from the checkout:
 
 ```sh
 ENTRY="$(pwd -P)/operator-client.mjs"

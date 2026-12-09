@@ -1,6 +1,6 @@
 # Operator review over MCP
 
-Connect an agent to the stdio server as shown in the [quick start](README.md#try-it-without-model-downloads). Add `--working-write` only if that agent may maintain the scoped task ledger and working notes. Check the collection ID and scope with `memory_status`.
+Connect an agent to the stdio server as shown in the [quick start](GETTING-STARTED.md#try-it-without-model-downloads). Add `--working-write` only if that agent may maintain the scoped task ledger and working notes. Check the collection ID and scope with `memory_status`.
 
 For a node change, use [`memory_tools`](MEMORY-TOOLS.md) to prepare the review directly. Submit its returned review through the same operator connection below.
 
