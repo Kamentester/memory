@@ -1,8 +1,17 @@
 # Use Memory in an agent session
 
-Use [the setup guide](README.md) to connect. Call `memory_status` at startup. Check the collection and project/branch scope against the operator's assignment. Treat tool results as evidence. Follow the current operator direction and tool permissions.
+Use [the setup guide](README.md) to connect. Treat tool results as evidence and follow the current operator direction and tool permissions.
 
-If the user wants help working with the agent or wants to change its voice, use [Work with your agent](COACHING.md). Follow the same guide for optional setup and for coaching during substantive work.
+## When to call Memory
+
+- **When the session connects:** call `memory_status` and confirm the assigned collection and scope.
+- **When substantive work starts or resumes:** identify the task, then call `work_context`. After an interruption or context compaction, call `work_recover` first to read the ledger and checkpoint.
+- **When a request refers to earlier work or leaves a named fact missing:** use the [lookup triggers](#retrieve-and-retain-knowledge) below.
+- **Before a consequential decision:** if an approved local runner is available and a second opinion could change the choice, use the [decision model handoff](DECISION-MODELS.md) with the selected evidence. Treat its output as advice, not approval.
+
+Memory does not install or run hooks. The harness owner sets up optional automation in the host. If no hook is configured, make these calls directly when the corresponding situation occurs. Tell the operator if they ask for automatic calls; do not change the host configuration without approval.
+
+For optional setup, coaching, or voice changes, see [Work with your agent](COACHING.md).
 
 To use confirmed working rules and task briefings, see [Working rules and task briefings](COLLABORATION.md).
 ## Keep task state and working notes
@@ -25,9 +34,18 @@ Call `work_recover` with the task `id`. If the ID is unknown, first list active 
 
 ## Retrieve and retain knowledge
 
-Search when prior decisions, principles, or other evidence could affect the task. Use `memory_semantic_search` for paraphrases or related concepts. Use `memory_search` for literal matching. Use `kind` or `space` to narrow the result and `next_after` to page with the same filters. Open a relevant hit by ID and revision via `memory_open`. Check its source. Use `memory_related` to read typed connections. Each connection pins both endpoint revisions. If an endpoint changes, open the pinned historical revisions to see what the connection originally supported. Review the connection before using it with the altered node.
+If the current conversation or open source does not answer the question, use these cues:
 
-If the user asks about choosing search models, or semantic search reports a QMD setup problem, call `memory_qmd_status`. Each role can use a different local GGUF file. Point the operator to [QMD model setup](QMD.md) and use literal search if needed. Model changes require operator approval and a reconnect; they do not change the agent's own language model.
+- “Same as last time,” “our usual format,” or “what did we decide?”: look up the prior version, method, or decision.
+- Before repeating a release procedure, changing an agreed requirement, or asking the user to restate a project preference: look up that procedure, requirement, or preference.
+- When a task names a required source or prior check: use `work_evidence` to inspect the pinned revision or receipt. Search hits cannot substitute for either.
+
+Skip lookup for self-contained requests, such as translating a supplied paragraph. Query the project and missing fact. Use `memory_search` for exact wording and `memory_semantic_search` for paraphrases. Open the relevant revision with `memory_open` and inspect its source. If the first search misses, try one alternate term or mode. If a required fact remains missing or sources conflict, ask before guessing.
+
+Use `memory_related` for typed links. If an endpoint changed, open the pinned revisions to see what the link originally supported.
+
+Call `memory_qmd_status` for model settings or QMD setup errors. See the [QMD setup guide](QMD.md). Model changes require operator approval and a reconnect. Use literal search while QMD is unavailable.
+
 
 For durable changes, follow [Operator review over MCP](MCP-REVIEW.md). Use `memory_prepare` to review node or relationship payloads. Use one line for a node assertion and the body for context, conditions, and evidence. Principles and doctrines need an `authority` reference. Relationship proposals need both endpoint revisions. Leave credentials and original private transcripts outside Memory. A proposal changes nothing until the operator commit receipt arrives.
 

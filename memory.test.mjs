@@ -931,3 +931,42 @@ test('neutral starter installation is reviewed and portable exports omit bound t
     assert.doesNotMatch(JSON.stringify(result), /private-task|Do not export this goal|private-artifact|yard\/main/);
   }
 });
+
+test('a local decision runner can use a bounded MCP packet and return checked advice without write authority', { timeout: 15000 }, async t => {
+  const f = fixture(t);
+  ok(f, f.db, ['init']);
+  const source = ok(f, f.db, ['plan'], create());
+  ok(f, f.db, ['apply', source.plan_id], source);
+  const input = { question: 'Which entrance should visitors use?', evidence: [{ id: 'launch', revision: 1 }] };
+  const reader = await peer(t, f, ['--scope', 'yard/main']);
+  const shared = await peer(t, f, ['--scope', 'yard/main', '--shared-read']);
+  const other = await peer(t, f, ['--scope', 'yard/other']);
+  assert.ok(!(await shared.tools()).some(item => item.name === 'memory_decision'));
+  assert.ok(!(await reader.tools()).some(item => item.name === 'memory_commit'));
+  const { packet_id, packet } = await reader.call('memory_decision', { action: 'prepare', request: input });
+  assert.equal(packet.question, input.question);
+  assert.equal(packet.evidence[0].source, 'fixture:handover/2');
+  const mock = spawnSync(node, ['-e', `
+    const { evidence: [note] } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+    const suggestion = note.body.includes('riverside') ? {
+      outcome: 'recommend', recommendation: 'Use the riverside entrance.',
+      reason: 'The handover identifies this entrance.', citations: [{ id: note.id, revision: note.revision }],
+    } : { outcome: 'abstain', reason: 'No supported entrance.', citations: [] };
+    process.stdout.write(JSON.stringify({ model: 'fixture-local-runner', ...suggestion }));`],
+  { env: f.env, input: JSON.stringify(packet), encoding: 'utf8', timeout: 3000 });
+  assert.ifError(mock.error);
+  assert.equal(mock.status, 0, mock.stderr);
+  const advisory = JSON.parse(mock.stdout);
+  const args = { action: 'check', request: input, packet_id, advisory };
+  assert.equal((await reader.call('memory_decision', args)).disposition, 'advisory_only');
+  assert.equal((await other.call('memory_decision', args, false)).error.code, 'packet_mismatch');
+  assert.equal((await reader.call('memory_decision', { ...args,
+    advisory: { ...advisory, citations: [{ id: 'unseen', revision: 1 }] } }, false)).error.code, 'invalid_input');
+  const abstain = await reader.call('memory_decision', { ...args,
+    advisory: { model: advisory.model, outcome: 'abstain', reason: 'Evidence is insufficient for this visitor.', citations: [] } });
+  assert.equal(abstain.advisory.outcome, 'abstain');
+  assert.equal((await reader.call('memory_open', { id: 'launch' })).revision, 1);
+  const revision = ok(f, f.db, ['plan'], { ...create('New visitor route'), expected_revision: 1, body: 'Use the north entrance.' });
+  ok(f, f.db, ['apply', revision.plan_id], revision);
+  assert.equal((await reader.call('memory_decision', args, false)).error.code, 'guidance_changed');
+});

@@ -13,6 +13,7 @@ import { blocksDDL } from './blocks.mjs';
 import { artifactMigration } from './task-evidence.mjs';
 import { knowledgeMaintenance, maintenanceDDL } from './knowledge-maintenance.mjs';
 import { portableExchange } from './portable-exchange.mjs';
+import { decisionHandoff } from './decision.mjs';
 
 function privateStat(path, checkKind) {
   const stat = lstatSync(path);
@@ -78,6 +79,7 @@ export function connect(path, { init, scope, workingWrite, apply, operator, shar
     const store = { state: { store_id, initialized, schema_version: version, scope, working_write: workingWrite,
         ...(shared ? { audience: 'shared' } : {}) },
       close: () => db.close(), graph: graph(db, store_id, apply, shared), work: work(db, scope, workingWrite, operator, store_id) };
+    store.decision = decisionHandoff(db, store.graph, store.state);
     store.maintenance = knowledgeMaintenance(db, store.graph, { operator: operator && apply, shared });
     store.exchange = portableExchange({ graph: store.graph, work: store.work, scope, storeId: store_id, operator: operator && apply });
     return { ...store, review: operatorReview(db, store, operator && apply) };

@@ -17,8 +17,9 @@ import { packetSchema } from './task-evidence.mjs';
 import { maintenanceSchema } from './knowledge-maintenance.mjs';
 import { portableSchema } from './portable-exchange.mjs';
 import { componentsSchema } from './blocks.mjs';
+import { decisionSchema } from './decision.mjs';
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const info = { name: 'memory', version: '0.1.0' };
+const info = { name: 'memory', version: '0.2.0' };
 function runtime(store, profile, operator, shared) {
   let definitions = [
     ['memory_status', 'Read the collection, work scope, and enabled working access.', objectSchema({}), args => {
@@ -48,6 +49,7 @@ function runtime(store, profile, operator, shared) {
     ['work_components', 'Find, read, or assemble versioned reusable blocks into a checked workflow proposal.', componentsSchema, store.work.components],
     ['memory_account', 'Read source-backed accounts or inspect retirement impact.', maintenanceSchema, store.maintenance.inspect],
     ['memory_portable', 'Read the neutral starter pack or export a current plan without task evidence.', portableSchema, store.exchange.inspect],
+    ['memory_decision', 'Prepare selected evidence for a local decision model or check the shape and current citations of its advisory output. Does not run the model or grant authority.', decisionSchema, store.decision],
     ['work_evidence', 'Read a bounded task packet with required revisions, block evidence state, and optional discovery.', packetSchema, args => {
       const { query, ...input } = args;
       const packet = store.work.evidencePacket(input);

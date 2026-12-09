@@ -40,6 +40,8 @@ The server checks references, revisions, and stated digests. It does not inspect
 
 The [three QMD model roles](QMD.md) accept independent local GGUF files. A custom model set gets a separate index identity so its vectors are not queried with a different model set. Model changes affect retrieval only. Literal search, approved knowledge, and task receipts continue to work without QMD.
 
+A harness can use [the decision handoff](DECISION-MODELS.md) to pass selected current revisions to a local model and validate the citations it returns. Memory does not own the model runner or grant authority to its recommendation.
+
 ## Read the code
 
 Start at [MCP dispatch and CLI](memory.mjs), [store](store.mjs), and [operator review](review.mjs). Follow [graph](graph.mjs) and [knowledge accounts](knowledge-maintenance.mjs) for durable records. See [work](work.mjs), [workflow](workflow.mjs), [blocks](blocks.mjs), and [task evidence](task-evidence.mjs) for resumption. [QMD](qmd.mjs) owns the derived projection. The [regression suite](memory.test.mjs) exercises separate MCP clients, stale reviews, migrations, model selection, and receipt reuse.

@@ -46,6 +46,7 @@ Run `"$NODE" "$(pwd -P)/install.mjs" --db "$DB"` from the checkout. The optional
 - [Architecture](architecture.md): data ownership, revision checks, trust boundaries, and retrieval.
 - [Evidence and resumable work](TASK-EVIDENCE.md): required sources, checked results, and selective reuse.
 - [Standing principles and playbooks](PLAYBOOKS.md): turn repeatable work into reviewed guidance.
+- [Local decision models](DECISION-MODELS.md): pass selected evidence to a local runner and check the returned citations.
 - [Knowledge maintenance](KNOWLEDGE-MAINTENANCE.md): revise related records together and configure a shared read view.
 - [Working with your agent](COACHING.md): opt-in coaching and voice preferences.
 - [Reasoning profiles](REASONING.md): configure the stages and checks the reasoning tool offers.
