@@ -100,7 +100,7 @@ const encode = value => JSON.stringify(value);
 const errorDetails = e => e instanceof MemoryError
   ? { code: e.code, message: e.message }
   : { code: 'unavailable', message: 'The local store could not complete the operation. Check the store and its permissions.' };
-const usage = 'Usage: node memory.mjs <init|mcp|tools|call TOOL|codemode|search QUERY [LIMIT [AFTER]]|open ID [REVISION]|plan|apply PLAN_ID|receipt|workflow-apply PLAN_ID|rule-set|guidance-set|profile-set> --db ABSOLUTE_PATH [--scope PROJECT/BRANCH] [--working-write] [--shared-read] [--operator (mcp only)] [--profile ABSOLUTE_JSON]';
+const usage = 'Usage: node memory.mjs <init|backup ABSOLUTE_PATH|mcp|tools|call TOOL|codemode|search QUERY [LIMIT [AFTER]]|open ID [REVISION]|plan|apply PLAN_ID|receipt|workflow-apply PLAN_ID|rule-set|guidance-set|profile-set> --db ABSOLUTE_PATH [--scope PROJECT/BRANCH] [--working-write] [--shared-read] [--operator (mcp only)] [--profile ABSOLUTE_JSON]';
 async function emit(value) {
   if (!stdout.write(encode(value) + '\n')) await once(stdout, 'drain');
 }
@@ -196,7 +196,7 @@ async function serve(api) {
 }
 
 const [command, ...args] = process.argv.slice(2);
-const counts = new Map([['init', [0, 0]], ['mcp', [0, 0]], ['tools', [0, 0]], ['call', [1, 1]], ['codemode', [0, 0]],
+const counts = new Map([['init', [0, 0]], ['backup', [1, 1]], ['mcp', [0, 0]], ['tools', [0, 0]], ['call', [1, 1]], ['codemode', [0, 0]],
   ['search', [1, 3]], ['open', [1, 2]], ['plan', [0, 0]], ['apply', [1, 1]], ['receipt', [0, 0]], ['workflow-apply', [1, 1]], ['rule-set', [0, 0]], ['guidance-set', [0, 0]], ['profile-set', [0, 0]]]);
 function integerArg(arg) {
   if (!/^\d+$/.test(arg)) fail('invalid_input', 'Use a decimal integer.');
@@ -222,6 +222,7 @@ async function main() {
   const workingWrite = options.has('--working-write');
   const operatorConnection = options.has('--operator');
   const shared = options.has('--shared-read');
+  if (command === 'backup' && options.size !== 1) fail('invalid_input', 'Use backup with only --db and the destination path. It copies the whole collection.');
   if (shared && (workingWrite || operatorConnection || !['mcp', 'tools', 'call'].includes(command))) {
     fail('invalid_input', 'Use --shared-read only for a read-only MCP or tool connection.');
   }
@@ -232,6 +233,7 @@ async function main() {
     init: command === 'init', apply: operatorConnection || command === 'apply', operator: operatorConnection || ['receipt', 'workflow-apply', 'rule-set', 'guidance-set', 'profile-set'].includes(command), workingWrite, shared });
   try {
     if (command === 'init') return await emit(store.state);
+    if (command === 'backup') return await emit(await store.backup(a));
     if (command === 'apply') return await emit(store.graph.apply(await jsonInput(), a));
     if (command === 'receipt') return await emit(store.work.receipt(await jsonInput()));
     if (command === 'workflow-apply') return await emit(store.work.workflowApply(await jsonInput(), a));

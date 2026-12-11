@@ -34,6 +34,31 @@ function ok(f, db, args, input) {
 const create = (title = 'Riverside launch') => ({ id: 'launch', expected_revision: 0,
   title, body: 'Use the riverside entrance.', source: 'fixture:handover/2' });
 
+test('backup recovers committed WAL data and preserves an existing destination', t => {
+  const f = fixture(t);
+  const original = ok(f, f.db, ['init']);
+  const writer = new DatabaseSync(f.db);
+  t.after(() => writer.close());
+  assert.equal(writer.prepare('PRAGMA journal_mode=WAL').get().journal_mode, 'wal');
+  writer.exec('PRAGMA wal_autocheckpoint=0;');
+  writer.exec('BEGIN');
+  writer.prepare('SELECT store_id FROM memory_meta').get();
+  const plan = ok(f, f.db, ['plan'], create());
+  ok(f, f.db, ['apply', plan.plan_id], plan);
+  assert.ok(statSync(`${f.db}-wal`).size > 32);
+
+  const result = ok(f, f.db, ['backup', f.other]);
+  assert.equal(result.store_id, original.store_id);
+  assert.equal(result.backed_up, true);
+  assert.equal(statSync(f.other).mode & 0o777, 0o600);
+  assert.equal(statSync(f.other).nlink, 1);
+  assert.deepEqual(ok(f, f.other, ['open', 'launch']), ok(f, f.db, ['open', 'launch']));
+  const before = readFileSync(f.other);
+  assert.equal(cli(f, f.db, ['backup', f.other]).error.code, 'backup_exists');
+  assert.equal(cli(f, f.db, ['backup', f.db]).error.code, 'backup_exists');
+  assert.deepEqual(readFileSync(f.other), before);
+  assert.equal(cli(f, f.db, ['backup', f.other, '--scope', 'test/main']).error.code, 'invalid_input');
+});
 test('QMD model roles take independent local overrides without exposing paths or reusing their index', t => {
   const f = fixture(t);
   const role = 'QMD_EMBED_MODEL';

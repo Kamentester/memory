@@ -29,6 +29,17 @@ example/main
 Reconnect and ask your agent: “Call `memory_status` and tell me which collection and scope you opened.” Use the same database and scope in each session that should share the work. Add `--working-write` if you want that agent to update tasks, notes, and reminders. The [tool list](MEMORY-TOOLS.md) describes when to make each call. An agent needs no skill or hook to use it.
 
 Keep the operator connection separate. Follow the [operator review guide](MCP-REVIEW.md) or use the [reference operator client](OPERATOR-CLIENT.md) to approve lasting changes. The [neutral starter pack](PORTABLE.md) gives you a workflow to try without importing any prior records.
+### Connect from Pi
+
+After initialization, register the same stdio server and check it:
+
+```sh
+pi mcp add memory -- "$NODE" "$ENTRY" mcp --db "$DB" --scope example/main
+pi mcp list
+```
+
+This command updates your user-level Pi configuration. In an open Pi session, run `/reload`, then ask Pi to call the status tool from the `memory` server. The server name distinguishes it from any built-in memory tools. Keep the operator connection outside the agent's tool list.
+
 
 ## Add semantic search
 
@@ -43,6 +54,23 @@ The optional installer provisions QMD and about 2.1 GiB of default models. Then 
 ## Use the terminal
 
 The server starts with each MCP connection and needs no background daemon. Use `node memory.mjs tools --db "$DB"` to see the schemas and `node memory.mjs call TOOL --db "$DB"` to send one JSON object on stdin. Run `node --test memory.test.mjs` for the regression suite without model downloads. To upgrade a database from schema version 2 through 9, run `node memory.mjs init --db "$DB"` against it and reconnect. Memory keeps the records and collection ID.
+
+## Back up and recover a collection
+
+Create a private backup directory and choose a new absolute file path:
+
+```sh
+mkdir -m 700 "$HOME/memory-backups"
+BACKUP="$HOME/memory-backups/before-upgrade.sqlite"
+"$NODE" "$ENTRY" backup "$BACKUP" --db "$DB"
+```
+
+`backup` copies the whole collection, including every scope, and checks the SQLite snapshot before saving it. It does not overwrite files. Keep the backup private. Search indexes, model files, and client configuration are separate.
+
+To test recovery, connect a read-only client to the backup path with the original scope. Confirm the collection ID with `memory_status`, reopen a known record, and recover a known task. To resume working, use `backup` again with the snapshot as `--db` and a new destination in a private directory. Point the client at that new copy. Keep the original and the backup until you verify recovery.
+
+Before upgrading, stop Memory clients, take a backup, and preserve the previous release. Test the new release on a separate copy first. If an upgrade fails, reconnect the previous release to a new copy of the pre-upgrade backup. Do not open a migrated database with an older server.
+
 
 ## Technical guides
 

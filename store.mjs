@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs';
+import { chmodSync, closeSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { backup, DatabaseSync } from 'node:sqlite';
 import { fail, invalid, transaction } from './contract.mjs';
 import { graph, graphDDL, audienceMigration, nodeStatusMigration } from './graph.mjs';
 import { work, workDDL } from './work.mjs';
@@ -21,11 +21,14 @@ function privateStat(path, checkKind) {
     fail('unsafe_store', 'Use a private local directory and database owned by this account. Symlinks are refused.');
   }
 }
-function databasePath(path, init) {
+function privateDirectory(path) {
   if (typeof path !== 'string' || !isAbsolute(path) || normalize(path) !== path || basename(path) === '' || dirname(path) === path) {
-    invalid('Supply a normalized absolute database path with --db.');
+    invalid('Supply a normalized absolute database path.');
   }
-  const directory = dirname(path);
+  return dirname(path);
+}
+function databasePath(path, init) {
+  const directory = privateDirectory(path);
   if (init) mkdirSync(directory, { recursive: true, mode: 0o700 });
   privateStat(directory, stat => stat.isDirectory());
   const file = join(realpathSync(directory), basename(path));
@@ -39,6 +42,32 @@ function databasePath(path, init) {
 const appId = 0x4d454d31;
 const version = 10;
 
+async function backupStore(db, destination, storeId) {
+  const directory = privateDirectory(destination);
+  privateStat(directory, stat => stat.isDirectory());
+  const target = join(realpathSync(directory), basename(destination));
+  const scratch = mkdtempSync(join(dirname(target), '.memory-backup-'));
+  try {
+    const staged = join(scratch, 'snapshot.sqlite');
+    await backup(db, staged);
+    chmodSync(staged, 0o600);
+    const check = new DatabaseSync(staged, { readOnly: true });
+    try {
+      check.exec('PRAGMA trusted_schema=OFF;');
+      const integrity = check.prepare('PRAGMA integrity_check').all();
+      if (integrity.length !== 1 || integrity[0].integrity_check !== 'ok' ||
+          check.prepare('SELECT store_id FROM memory_meta WHERE id=1').get()?.store_id !== storeId) {
+        fail('backup_invalid', 'The backup did not pass validation. No backup was saved.');
+      }
+    } finally { check.close(); }
+    try { linkSync(staged, target); }
+    catch (error) {
+      if (error.code === 'EEXIST') fail('backup_exists', 'Choose a new backup path. Memory does not overwrite files.');
+      throw error;
+    }
+    return { store_id: storeId, schema_version: version, backed_up: true };
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}
 export function connect(path, { init, scope, workingWrite, apply, operator, shared = false }) {
   let db;
   try {
@@ -84,6 +113,7 @@ export function connect(path, { init, scope, workingWrite, apply, operator, shar
     const store = { state: { store_id, initialized, schema_version: version, scope, working_write: workingWrite,
         ...(shared ? { audience: 'shared' } : {}) },
       close: () => db.close(), graph: graph(db, store_id, apply, shared), work: work(db, scope, workingWrite, operator, store_id) };
+    store.backup = destination => backupStore(db, destination, store_id);
     store.readSnapshot = run => transaction(db, run, false);
     store.decision = decisionHandoff(db, store.graph, store.state);
     store.maintenance = knowledgeMaintenance(db, store.graph, { operator: operator && apply, shared });
