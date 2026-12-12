@@ -1200,3 +1200,28 @@ test('schema 9 upgrades existing node history and native discovery exposes indep
   assert.deepEqual((await follow('list')).hits, []);
   assert.equal((await writer.call('work_task', { action: 'read', id: 'access' })).status, 'open');
 });
+
+test('identity review holds ambiguous nodes and blocks a fresh workflow until promotion', t => {
+  const f=fixture(t);
+  ok(f,f.db,['init']);
+  const put = args => ok(f,f.db,['plan'],args);
+  const original={...create(),assertion:'Visitors must use the riverside entrance after sunset.'};
+  apply(f,put(original));
+  const candidate=put({...original,id:'alternative',assertion:'Visitors must use the riverside entrance after sunset!'});
+  assert.equal(candidate.hold.status,'needs_review');
+  apply(f,candidate);
+  assert.equal(invoke(f,'memory_open',{id:'alternative'}).status,'needs_review');
+  const id='review-site', steps=[{id:'check',action:'Check the notice.',acceptance:'The notice is current.',uses:['alternative']}];
+  invoke(f,'work_task',{action:'add',id,title:'Check guidance',goal:'Check the entrance.',stages:[{id:'check',acceptance:steps[0].acceptance}]},workFlags);
+  const request=(revision, pass=true)=>invoke(f,'work_workflow',{action:'propose',id,expected_revision:1,
+    rationale:'Review the current notice.',working_rules:'Check the source.',keep:0,steps,sources:[{id:'alternative',revision}]},workFlags,pass);
+  assert.equal(request(1,false).error.code,'guidance_changed');
+  apply(f,put({action:'promote',id:'alternative',expected_revision:1,status:'active',status_reason:'Separate notices for different sites.'}));
+  assert.ok(request(2).plan_id);
+  const link={id:'depends',expected_revision:0,type:'depends-on',from:'alternative',from_revision:2,to:'launch',to_revision:1,
+    reason:'This notice depends on the original.',source:'fixture:notice/page-2'};
+  assert.equal(invoke(f,'memory_edge_plan',{...link,type:'requires-before'},[],false).error.code,'invalid_input');
+  apply(f,invoke(f,'memory_edge_plan',link));
+  apply(f,put({...original,expected_revision:1,assertion:'Use the west entrance.'}));
+  assert.equal(request(2,false).error.code,'guidance_changed');
+});

@@ -59,11 +59,17 @@ function build(args) {
 export function workflows(db, scope, storeId, components) {
   function sourceState(sources) {
     return sources.map(source => {
-      const row = db.prepare('SELECT revision,retired,kind,title,assertion,source,authority,applicability FROM nodes WHERE id=?').get(source.id);
-      if (!row || row.retired || row.revision !== source.revision) {
+      const row = db.prepare('SELECT revision,retired,status,kind,title,assertion,source,authority,applicability FROM nodes WHERE id=?').get(source.id);
+      const invalidLink = db.prepare(`SELECT 1 FROM relationships r
+        JOIN nodes a ON a.id=r.from_id JOIN nodes b ON b.id=r.to_id
+        WHERE r.retired=0 AND ((r.from_id=? AND r.type IN ('depends-on','applies-under','contains'))
+          OR (r.to_id=? AND r.type='requires-before'))
+        AND (a.retired OR b.retired OR a.status='needs_review' OR b.status='needs_review'
+          OR a.revision<>r.from_revision OR b.revision<>r.to_revision) LIMIT 1`).get(source.id,source.id);
+      if (!row || row.retired || row.status === 'needs_review' || invalidLink || row.revision !== source.revision) {
         return { ...source, state: 'stale', current_revision: row?.revision ?? null };
       }
-      const { retired: _retired, ...current } = row;
+      const { retired: _retired, status: _status, ...current } = row;
       return { ...source, ...current, state: 'current' };
     });
   }

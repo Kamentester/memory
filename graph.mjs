@@ -149,13 +149,38 @@ export function graph(db, store_id, canApply, shared = false) {
         fail('endpoint_changed', endpoint === node ? 'Open both active endpoints and plan against their current revisions.'
           : 'Plan against both projected active endpoint revisions.');
       }
+      if (change.type === 'requires-before' && (left.kind !== 'action' || right.kind !== 'action')) invalid('Ordering requires two actions.');
+      if (change.type === 'contains' && left.kind !== 'procedure') invalid('Only procedures contain workflow members.');
+      if (['requires-before','depends-on','contains','applies-under'].includes(change.type) &&
+          [left,right].some(n => n.status === 'needs_review')) invalid('Review both workflow endpoints first.');
       if ((change.audience ?? audienceOf(before)) === 'shared' && (!activeShared(left) || !activeShared(right))) {
         invalid('A shared relationship requires two shared nodes.');
       }
     }
   }
-  function seal(target, change, before) {
-    const envelope = { version: 2, store_id, target, change: forWire(target, change), before };
+  function identityHold(target, change, before, projected = new Map()) {
+    if (target !== 'node' || change.action !== 'put' || before?.assertion === change.assertion) return;
+    const terms = value => new Set(value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu));
+    const tokens = terms(change.assertion);
+    if (tokens.size < 5) return;
+    const audience = change.audience ?? audienceOf(before);
+    const rows = db.prepare('SELECT id,revision,assertion FROM nodes WHERE retired=0 AND audience=? AND kind=? ORDER BY id').iterate(audience,change.kind);
+    function* candidates() {
+      for (const row of rows) if (!projected.has(row.id)) yield row;
+      for (const {after} of projected.values()) if (!after.retired && after.kind === change.kind && audienceOf(after) === audience) yield after;
+    }
+    for (const row of candidates()) {
+      if (row.id === change.id) continue;
+      const other = terms(row.assertion);
+      let common = 0;
+      for (const token of tokens) if (other.has(token)) common++;
+      if (common >= 0.85 * (tokens.size + other.size - common)) {
+        return { status:'needs_review', status_reason:'Compare with ' + row.id + ' at revision ' + row.revision + ' before promotion.' };
+      }
+    }
+  }
+  function seal(target, change, before, hold = identityHold(target,change,before)) {
+    const envelope = { version: 2, store_id, target, change: forWire(target, change), before, ...(hold ? { hold } : {}) };
     return { ...envelope, plan_id: hash(envelope) };
   }
   function plan(target, args) {
@@ -206,7 +231,7 @@ export function graph(db, store_id, canApply, shared = false) {
           if (result.has(change.id)) invalid('A batch may change a given record ID only once per record type.');
           const before = current(target, change.id);
           check(target, change, before, endpoint);
-          result.set(change.id, { before, after: project(change, before) });
+          result.set(change.id, { before, after: { ...project(change, before), ...identityHold(target,change,before,result) } });
           if (!before) added++;
         }
         checkCapacity(target, added);
@@ -254,7 +279,7 @@ export function graph(db, store_id, canApply, shared = false) {
       return transaction(db, () => {
         const head = node(key);
         if (!head || head.retired || (shared && !activeShared(head))) fail('not_found', 'Open an active node before reading its relationships.');
-        const stale = '(a.retired=1 OR b.retired=1 OR a.revision<>r.from_revision OR b.revision<>r.to_revision)';
+        const stale = "(a.status='needs_review' OR b.status='needs_review' OR a.retired=1 OR b.retired=1 OR a.revision<>r.from_revision OR b.revision<>r.to_revision)";
         const matches = direction === 'in' ? 'r.to_id = ?' : direction === 'out' ? 'r.from_id = ?' : '(r.from_id = ? OR r.to_id = ?)';
         const ids = direction === 'both' ? [key, key] : [key];
         const rows = db.prepare(`SELECT r.*,${stale} AS stale FROM relationships r
@@ -267,11 +292,11 @@ export function graph(db, store_id, canApply, shared = false) {
     },
     apply(args, approved) {
       if (!canApply || shared) fail('read_only', 'Use the operator CLI to apply a plan.');
-      fields(args, ['version', 'store_id', 'target', 'change', 'before', 'plan_id']);
+      fields(args, ['version', 'store_id', 'target', 'change', 'before', 'hold', 'plan_id']);
       if (args.store_id !== store_id) fail('wrong_store', 'Use the database that produced this plan.');
       const target = selected(args.target, Object.keys(kindsSQL), 'plan target');
       const change = classify(target, args.change);
-      if (args.version !== 2 || typeof approved !== 'string' || args.plan_id !== approved || seal(target, change, args.before).plan_id !== approved) {
+      if (args.version !== 2 || typeof approved !== 'string' || args.plan_id !== approved || seal(target, change, args.before, args.hold ?? null).plan_id !== approved) {
         fail('plan_mismatch', 'Use the original plan and its exact approved plan ID.');
       }
       return transaction(db, () => {
@@ -281,7 +306,7 @@ export function graph(db, store_id, canApply, shared = false) {
         check(target, change, before);
         if (seal(target, change, before).plan_id !== approved) fail('plan_mismatch', 'The approved plan differs from the current record.');
         checkCapacity(target, before ? 0 : 1);
-        const row = project(change, before);
+        const row = { ...project(change, before), ...identityHold(target,change,before) };
         save(target, row);
         db.prepare('INSERT INTO graph_receipts VALUES (?,?,?,?)').run(approved, target, row.id, row.revision);
         return { target, id: row.id, revision: row.revision, plan_id: approved, already_applied: false };
